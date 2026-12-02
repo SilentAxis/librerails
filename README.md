@@ -34,6 +34,13 @@ npm run dev:server   # starts the game server (http + websocket)
 npm run dev:web      # starts the web client (Vite dev server)
 ```
 
+### Playing on phones and tablets
+
+LibreRails runs in any modern mobile browser; there is nothing to install.
+During development `npm run dev:web` listens on your local network, so a phone
+on the same Wi-Fi can open the "Network" address Vite prints. Share a room with
+the **Invite** button.
+
 ## Run with Docker
 
 ```bash

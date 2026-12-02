@@ -13,9 +13,11 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    host: true, // reachable from phones/tablets on the same network
     proxy: {
       '/ws': { target: 'ws://localhost:8080', ws: true },
       '/healthz': { target: 'http://localhost:8080' },
+      '/api': { target: 'http://localhost:8080' },
     },
   },
   build: { outDir: 'dist' },

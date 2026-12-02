@@ -26,12 +26,21 @@ with tests.
 - Not yet: cleanup of abandoned rooms, per-connection rate limits, spectators,
   turn timers (see M4/M6).
 
-## M4 — Web client (the UX leap)
-- Board rendering (Canvas/WebGL), smooth pan/zoom.
-- Track-drawing interaction that is genuinely better than the original:
-  drag-to-plan routes, cost preview, undo, snap-to-milepost.
-- HUD: hand of demand cards, train status, bank, turn timer.
-- Online multiplayer end-to-end.
+## M4 — Web client (the UX leap) 🚧
+- ✅ Board rendering (Canvas), smooth pan/zoom: drag, wheel, trackpad and
+  two-finger pinch.
+- ✅ Track drawing: drag-to-plan or tap-tap with automatic cheapest routing,
+  live cost preview computed by the engine itself, undo/clear,
+  snap-to-milepost.
+- ✅ Train moves planned the same way along your own track.
+- ✅ HUD: contracts, train status, cash, load/deliver, upgrades, players, chat.
+- ✅ Lobby: create/join by code, invite link (share sheet on phones),
+  hot-seat players, host start; auto-reconnect.
+- ✅ Phones and tablets: touch-first input, bottom-sheet panel under 900px,
+  44px tap targets, safe areas.
+- ✅ Online multiplayer end-to-end.
+- Still to do: turn timer (needs server support), undo of *built* track
+  (needs an engine rule), animations, keyboard-only board navigation.
 
 ## M5 — Map importer (interoperability)
 - Reverse-engineer the owned source format (data structures only) and implement a
