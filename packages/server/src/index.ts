@@ -6,8 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { asGameId, createGame, reduce } from '@librerails/core';
-import type { Action, Board, GameState } from '@librerails/core';
+import { asGameId, createGame, generateDemandDeck, reduce } from '@librerails/core';
+import type { Action, GameState } from '@librerails/core';
+import { loadBuiltinBoard } from '@librerails/mapfmt';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const PUBLIC_DIR =
@@ -15,23 +16,18 @@ const PUBLIC_DIR =
 
 /* ---- A single demo game so the server does something out of the box. ---- */
 
-const demoBoard: Board = {
-  id: 'demo',
-  name: 'Demo',
-  mileposts: [
-    { coord: { q: 0, r: 0 }, terrain: 'plain', city: { name: 'Northport', size: 'major', produces: ['steel'], great: true } },
-    { coord: { q: 1, r: 0 }, terrain: 'hill' },
-    { coord: { q: 2, r: 0 }, terrain: 'plain', city: { name: 'Eastburg', size: 'medium', produces: ['grain'], great: false } },
-  ],
-};
+const MAP_ID = process.env.MAP_ID ?? 'demo-loop';
+const board = loadBuiltinBoard(MAP_ID);
+const demandDeck = generateDemandDeck(board, { seed: 7 });
 
 let game: GameState = createGame({
   id: asGameId('demo'),
-  board: demoBoard,
+  board,
   players: [
     { id: 'p1', name: 'Player 1', color: '#e4572e' },
     { id: 'p2', name: 'Player 2', color: '#2e86e4' },
   ],
+  demandDeck,
   seed: 1,
 });
 

@@ -8,3 +8,4 @@ export * from './ruleset.js';
 export * from './actions.js';
 export * from './reduce.js';
 export * from './game.js';
+export * from './demand.js';
