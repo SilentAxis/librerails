@@ -76,6 +76,7 @@ export function App() {
 
   const activePlayer = state ? state.players[state.turn.player] : undefined;
   const myTurn = activePlayer?.id === asPlayerId(me);
+  const mine = state?.players.find((p) => p.id === asPlayerId(me));
   const colorOf = (owner: string): string =>
     state?.players.find((p) => p.id === owner)?.color ?? '#888';
 
@@ -126,10 +127,17 @@ export function App() {
                     stroke={isSel ? '#4aa3ff' : m.city?.great ? '#ffd166' : '#0b0e13'}
                     strokeWidth={isSel ? 3 : m.city?.great ? 3 : 1.5}
                   />
-                  {isCity && (
-                    <text x={x} y={y - r - 5} fill="#e6edf3" fontSize={12} textAnchor="middle">
-                      {m.city?.name}
-                    </text>
+                  {isCity && m.city && (
+                    <>
+                      <text x={x} y={y - r - 5} fill="#e6edf3" fontSize={12} textAnchor="middle">
+                        {m.city.name}
+                      </text>
+                      {m.city.produces.length > 0 && (
+                        <text x={x} y={y + r + 12} fill="#9aa7b4" fontSize={10} textAnchor="middle">
+                          {m.city.produces.join(', ')}
+                        </text>
+                      )}
+                    </>
                   )}
                 </g>
               );
@@ -178,6 +186,22 @@ export function App() {
             </div>
 
             {error && <div className="error">{error}</div>}
+
+            {mine && (
+              <div style={{ marginTop: 14 }}>
+                <div style={{ fontWeight: 600, marginBottom: 6 }}>Your contracts</div>
+                {mine.hand.length === 0 && <div className="hint">No contracts dealt.</div>}
+                {mine.hand.map((card) => (
+                  <div key={card.id} className="player" style={{ padding: '8px 10px' }}>
+                    {card.offers.map((o, idx) => (
+                      <div key={idx} className="stats" style={{ color: 'var(--text)' }}>
+                        {o.commodity} → {o.city} <span style={{ color: 'var(--accent)' }}>${o.payout}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="hint">
               Click a city, then an adjacent milepost, to build track (build phase only).
