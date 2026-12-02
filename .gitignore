@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnp.*
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Test / coverage
+coverage/
+.vitest/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# Runtime data / persistence snapshots
+/data/
+*.lrsave
+
+# --- IP SAFETY ---
+# Imported third-party map/content files are the user's own and must never be
+# committed. Keep them out of the repo entirely.
+/imports/
+*.ebz
+*.eb
+*-imported.lrmap

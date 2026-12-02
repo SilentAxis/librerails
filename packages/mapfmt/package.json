@@ -1,0 +1,23 @@
+{
+  "name": "@librerails/mapfmt",
+  "version": "0.0.0",
+  "private": true,
+  "description": "LibreRails map model, (de)serialization, and clean-room import.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@librerails/core": "0.0.0"
+  }
+}

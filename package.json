@@ -1,0 +1,32 @@
+{
+  "name": "librerails",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An open, re-imagined crayon-rails train game.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/mapfmt",
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "build": "tsc --build && npm run build --workspace @librerails/web",
+    "build:ts": "tsc --build",
+    "clean": "tsc --build --clean",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:server": "npm run dev --workspace @librerails/server",
+    "dev:web": "npm run dev --workspace @librerails/web",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4",
+    "@types/node": "^22.9.0"
+  }
+}

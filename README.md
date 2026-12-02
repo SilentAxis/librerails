@@ -1,0 +1,64 @@
+# LibreRails
+
+**An open, re-imagined crayon-rails train game.** Build track across a map, haul
+cargo between cities, fulfill demand, and race to connect the great cities — with
+a modern, fast, beautiful web UI and online multiplayer.
+
+LibreRails is **free/libre software** (AGPL-3.0-or-later). It is an independent,
+clean-room implementation of the *crayon-rail* board-game genre. It is **not**
+affiliated with, endorsed by, or derived from any commercial product, and it
+ships **no** third-party game content. See [`docs/IP-POLICY.md`](docs/IP-POLICY.md).
+
+> Status: **early scaffold.** The architecture and project skeleton are in place;
+> the rules engine, UI, and map importer are under active construction. See the
+> [roadmap](docs/ROADMAP.md).
+
+## What it is (and isn't)
+
+- A reimplementation of the **rules and mechanics** of the crayon-rail genre
+  (track-drawing, pickup-and-deliver, demand cards). Game *rules* are not
+  copyrightable — only specific expression is. We write our own.
+- Shipped with **original, freely-licensed maps** (CC-BY-SA-4.0).
+- Able to **import map files you already own** from other games, for your own
+  personal interoperability — LibreRails never bundles or redistributes that
+  content. (See the IP policy.)
+- **Not** a copy of any game's name, artwork, rulebook text, or map content.
+
+## Quick start (development)
+
+```bash
+npm install          # installs all workspaces
+npm run build        # builds the TypeScript projects
+npm test             # runs the engine unit tests
+npm run dev:server   # starts the game server (http + websocket)
+npm run dev:web      # starts the web client (Vite dev server)
+```
+
+## Run with Docker
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:8080.
+
+## Repository layout
+
+```
+packages/
+  core/     Pure, deterministic rules engine (no UI, no I/O). The heart.
+  mapfmt/   Map model + import/export (including a clean-room importer).
+  server/   Authoritative game server: lobbies, state, persistence, websockets.
+  web/      Browser client: rendering, input, the modern UI/UX.
+docs/       Architecture, roadmap, rules, and IP policy.
+```
+
+## Licensing
+
+- **Code:** [GNU AGPL-3.0-or-later](LICENSE).
+- **Content** (maps, art, text assets): **CC-BY-SA-4.0** — see [`docs/LICENSING.md`](docs/LICENSING.md).
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). The most important rule: **never commit
+third-party game content** (maps, art, rulebook text from other games).

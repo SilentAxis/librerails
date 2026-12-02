@@ -1,0 +1,70 @@
+# LibreRails Rules (working spec)
+
+This is LibreRails' **own** description of the crayon-rail mechanics it implements.
+It is original wording written for this project. It is a living spec that the
+`core` engine is built against — not a copy of any publisher's rulebook.
+
+## Overview
+
+2–6 players each build a private rail network across a shared map, run a train to
+haul commodities between cities, and fulfill delivery contracts for money. The
+first player to connect the map's great cities and reach the wealth goal wins.
+
+## The board
+
+- The map is a grid of **mileposts** (nodes). Adjacent mileposts can be joined by
+  a **track segment**.
+- Each milepost has a **terrain**: plain, forest, hill, mountain, alpine, or
+  water. Terrain sets the **cost to build** a segment reaching it.
+- Some mileposts are **cities**, classified as *small*, *medium*, or *major*.
+  Cities **produce** zero or more commodities and are where deliveries are made.
+- A subset of major cities are the map's **great cities** used in the win
+  condition.
+
+## Setup
+
+- Each player starts with a fixed amount of cash and an empty network.
+- Each player draws a hand of **demand cards** (default: 3). A demand card lists
+  one or more offers of the form *"deliver COMMODITY to CITY for $AMOUNT"*.
+- Turn order is fixed; an optional initial-build phase may be used.
+
+## A turn
+
+Each turn has ordered phases:
+
+1. **Build / upgrade.** Spend up to a per-turn **build budget** to add track
+   segments adjacent to your existing network (or to a legal start). Pay the
+   terrain cost of each milepost reached. Crossing rivers/seas and entering
+   cities may add surcharges. Optionally spend to **upgrade your train**
+   (faster, or larger capacity).
+2. **Move.** Move your train along track you own (or pay to use track owned by
+   others, if that rule is enabled) up to your train's **speed** in mileposts.
+3. **Load / unload.** At a city, pick up commodities it produces (up to your
+   train's capacity) and/or drop off commodities to satisfy a held demand.
+4. **Deliver & redraw.** When a drop-off matches a demand card, collect the
+   payout, discard that card, and draw a replacement.
+
+## Economy
+
+- **Building** costs money (terrain + surcharges).
+- **Delivering** earns the demand card's payout.
+- Running out of cash with debts due may force selling track / penalties
+  (ruleset-configurable).
+
+## Winning
+
+A player wins at the end of a turn in which they both:
+1. have connected at least **N great cities** (map-defined), and
+2. hold at least the map's **wealth goal** in cash.
+
+Exact numbers (starting cash, build budget, hand size, N, wealth goal, train
+tiers, surcharges) are **parameters of the ruleset and the map**, so different
+maps can tune the game. Defaults live in `core` and can be overridden per map.
+
+## Design notes for the engine
+
+- All randomness (card draws) goes through a single seeded RNG for deterministic
+  replay.
+- Every phase action is a typed engine **action**; the reducer validates legality
+  and computes the next state. Illegal actions are rejected, never partially
+  applied.
