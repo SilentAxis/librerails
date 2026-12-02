@@ -84,7 +84,7 @@ export function createGame(opts: CreateGameOptions): GameState {
     players,
     track: [],
     demandDeck: remaining,
-    turn: { player: 0, phase: 'build', spentThisTurn: 0 },
+    turn: { player: 0, phase: 'build', spentThisTurn: 0, movedThisTurn: 0 },
     rngState,
     winner: null,
   };

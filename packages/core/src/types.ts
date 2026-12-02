@@ -121,7 +121,10 @@ export interface TurnState {
   /** Index into GameState.players. */
   readonly player: number;
   readonly phase: TurnPhase;
+  /** Money spent building/upgrading this turn (capped by the build budget). */
   readonly spentThisTurn: number;
+  /** Mileposts moved this turn (capped by the train's speed). */
+  readonly movedThisTurn: number;
 }
 
 export interface GameState {
