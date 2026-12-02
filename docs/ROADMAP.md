@@ -3,25 +3,28 @@
 Milestones are ordered by dependency, not date. Each should land as its own PR
 with tests.
 
-## M0 — Scaffold ✅ (this PR)
+## M0 — Scaffold ✅
 - Monorepo, licensing (AGPL + CC-BY-SA), IP policy, Docker, CI-ready structure.
 - Empty-but-coherent `core` / `mapfmt` / `server` / `web` packages that build.
 
-## M1 — Core domain model
+## M1 — Core domain model ✅
 - Full type model: board (mileposts, terrain, cities), track, players, trains,
   cargo, demand cards, turn phases.
 - Map format (`.lrmap`) v1 + loader/validator in `mapfmt`.
 - A tiny original built-in map for testing.
 
-## M2 — Rules engine
+## M2 — Rules engine ✅
 - Reducer + action validation: build track (terrain costs), move train
   (speed/limits), load/unload, fulfill demand (payouts, redraw), bank/economy.
 - Win conditions (connect N major cities + wealth threshold).
 - Seeded RNG; deterministic replay; comprehensive unit tests.
 
-## M3 — Server + hot-seat play
+## M3 — Server + hot-seat play ✅
 - WebSocket transport, room/lobby, authoritative turn loop.
 - One game, multiple clients; reconnection; file-snapshot persistence.
+- Hot-seat: one connection may hold several seats.
+- Not yet: cleanup of abandoned rooms, per-connection rate limits, spectators,
+  turn timers (see M4/M6).
 
 ## M4 — Web client (the UX leap)
 - Board rendering (Canvas/WebGL), smooth pan/zoom.

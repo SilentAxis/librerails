@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The LibreRails contributors
+
+/**
+ * A room: the seats, the lobby → playing → finished lifecycle, and the one
+ * authoritative engine state. Transport-agnostic and synchronous so it is easy
+ * to test; the hub wires it to connections and persistence.
+ */
+
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { asGameId, createGame, generateDemandDeck, reduce } from '@librerails/core';
+import type { Action, Board, GameState } from '@librerails/core';
+import type { RoomStatus, RoomView } from './protocol.js';
+
+export const MAX_SEATS = 6;
+export const SNAPSHOT_VERSION = 1;
+
+const PALETTE = ['#e4572e', '#2e86e4', '#f3a712', '#29bf12', '#a14ebf', '#e0e0e0'];
+
+export interface Seat {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  /** sha256 of the seat token; the token itself is never stored. */
+  readonly tokenHash: string;
+}
+
+/** Everything needed to restore a room after a restart. */
+export interface RoomSnapshot {
+  readonly version: number;
+  readonly id: string;
+  readonly mapId: string;
+  readonly createdAt: string;
+  readonly status: RoomStatus;
+  readonly seats: readonly Seat[];
+  readonly nextSeat: number;
+  readonly seed: number | null;
+  readonly game: GameState | null;
+  /** Every accepted action in order, for deterministic replay. */
+  readonly log: readonly Action[];
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const fail = <T>(error: string): Result<T> => ({ ok: false, error });
+
+export const hashToken = (token: string): string =>
+  createHash('sha256').update(token).digest('hex');
+
+function tokenMatches(token: string, hash: string): boolean {
+  const a = Buffer.from(hashToken(token), 'hex');
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const ROOM_ID_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_ID_RE = /^[A-Z0-9]{6}$/;
+
+export function newRoomId(): string {
+  const bytes = randomBytes(6);
+  let id = '';
+  for (const b of bytes) id += ROOM_ID_ALPHABET[b % ROOM_ID_ALPHABET.length];
+  return id;
+}
+
+export class Room {
+  private snap: RoomSnapshot;
+
+  private constructor(snap: RoomSnapshot) {
+    this.snap = snap;
+  }
+
+  static create(id: string, mapId: string, now: Date): Room {
+    return new Room({
+      version: SNAPSHOT_VERSION,
+      id,
+      mapId,
+      createdAt: now.toISOString(),
+      status: 'lobby',
+      seats: [],
+      nextSeat: 1,
+      seed: null,
+      game: null,
+      log: [],
+    });
+  }
+
+  static restore(snap: RoomSnapshot): Room {
+    if (snap.version !== SNAPSHOT_VERSION) {
+      throw new Error(`unsupported snapshot version ${snap.version}`);
+    }
+    if (!ROOM_ID_RE.test(snap.id)) throw new Error(`invalid room id ${snap.id}`);
+    return new Room(snap);
+  }
+
+  get id(): string {
+    return this.snap.id;
+  }
+  get status(): RoomStatus {
+    return this.snap.status;
+  }
+  get game(): GameState | null {
+    return this.snap.game;
+  }
+  get seats(): readonly Seat[] {
+    return this.snap.seats;
+  }
+  /** The first seat is the host. */
+  get host(): string | null {
+    return this.snap.seats[0]?.id ?? null;
+  }
+
+  snapshot(): RoomSnapshot {
+    return this.snap;
+  }
+
+  view(connected: ReadonlySet<string>): RoomView {
+    return {
+      id: this.snap.id,
+      mapId: this.snap.mapId,
+      status: this.snap.status,
+      host: this.host,
+      seats: this.snap.seats.map((s) => ({
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        connected: connected.has(s.id),
+      })),
+      maxSeats: MAX_SEATS,
+    };
+  }
+
+  /** Take a new seat. Returns the seat and its secret token. */
+  addSeat(name: string, color?: string): Result<{ seat: Seat; token: string }> {
+    if (this.snap.status !== 'lobby') return fail('the game has already started');
+    if (this.snap.seats.length >= MAX_SEATS) return fail('the room is full');
+    const trimmed = name.trim();
+    if (!trimmed) return fail('a name is required');
+    if (this.snap.seats.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) {
+      return fail('that name is taken in this room');
+    }
+    const used = new Set(this.snap.seats.map((s) => s.color.toLowerCase()));
+    const chosen =
+      color && !used.has(color.toLowerCase())
+        ? color
+        : (PALETTE.find((c) => !used.has(c)) ?? PALETTE[0]!);
+
+    const token = randomBytes(24).toString('base64url');
+    const seat: Seat = {
+      id: `p${this.snap.nextSeat}`,
+      name: trimmed,
+      color: chosen,
+      tokenHash: hashToken(token),
+    };
+    this.snap = { ...this.snap, seats: [...this.snap.seats, seat], nextSeat: this.snap.nextSeat + 1 };
+    return ok({ seat, token });
+  }
+
+  /** Find the seat a reconnect token belongs to. */
+  seatForToken(token: string): Seat | undefined {
+    return this.snap.seats.find((s) => tokenMatches(token, s.tokenHash));
+  }
+
+  removeSeat(seatId: string): Result<void> {
+    if (this.snap.status !== 'lobby') return fail('seats cannot be left once the game has started');
+    if (!this.snap.seats.some((s) => s.id === seatId)) return fail('no such seat');
+    this.snap = { ...this.snap, seats: this.snap.seats.filter((s) => s.id !== seatId) };
+    return ok(undefined);
+  }
+
+  start(board: Board, seed: number): Result<GameState> {
+    if (this.snap.status !== 'lobby') return fail('the game has already started');
+    if (this.snap.seats.length < 1) return fail('a game needs at least one seat');
+    if (board.id !== this.snap.mapId) return fail('board does not match the room map');
+
+    const game = createGame({
+      id: asGameId(this.snap.id),
+      board,
+      players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
+      demandDeck: generateDemandDeck(board, { seed }),
+      seed,
+    });
+    this.snap = { ...this.snap, status: 'playing', seed, game, log: [] };
+    return ok(game);
+  }
+
+  /**
+   * Apply a game action through the engine. The caller must already have
+   * checked that the sender holds `action.player`.
+   */
+  apply(action: Action): Result<GameState> {
+    const game = this.snap.game;
+    if (this.snap.status === 'lobby' || !game) return fail('the game has not started');
+    if (this.snap.status === 'finished') return fail('the game is already over');
+
+    let result;
+    try {
+      result = reduce(game, action);
+    } catch {
+      // The engine trusts action shapes; a malformed action from the wire must
+      // not take the server down.
+      return fail('malformed action');
+    }
+    if (!result.ok) return fail(result.error);
+
+    this.snap = {
+      ...this.snap,
+      game: result.state,
+      log: [...this.snap.log, action],
+      status: result.state.winner ? 'finished' : 'playing',
+    };
+    return ok(result.state);
+  }
+}
