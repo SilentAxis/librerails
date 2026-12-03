@@ -21,6 +21,7 @@
 
 import type { Action } from './actions.js';
 import { coordKey, neighbors, segmentKey } from './grid.js';
+import { bridgeCost } from './crossings.js';
 import { reduce } from './reduce.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
 
@@ -176,7 +177,7 @@ function buildTree(v: View, sources: readonly string[]): Tree {
       let w: number;
       if (seg === v.me.id) w = 0;
       else if (seg !== undefined) continue;
-      else w = Math.max(1, costs[mp.terrain]);
+      else w = Math.max(1, costs[mp.terrain]) + bridgeCost(v.state, toCoord(k), n);
       const nd = d + w;
       if (nd < (dist.get(nk) ?? Infinity)) {
         dist.set(nk, nd);
@@ -424,6 +425,10 @@ function movePhase(v: View, plan: Plan | null): Action | null {
     return legal(state, a) ? a : null;
   }
 
+  // Stopped at a city on the way: handle cargo there first, then drive on.
+  const cargo = cargoAction(v, plan);
+  if (cargo) return cargo;
+
   const left = tier.speed - state.turn.movedThisTurn;
   if (left <= 0) return null;
   const path = drivePath(v, me.train.at, waypoint.coord);
@@ -432,7 +437,8 @@ function movePhase(v: View, plan: Plan | null): Action | null {
   return legal(state, a) ? a : null;
 }
 
-function transferPhase(v: View, plan: Plan | null): Action | null {
+/** Deliver, drop or load at the city the train stands on, during the move or after it. */
+function cargoAction(v: View, plan: Plan | null): Action | null {
   const { state, me, info } = v;
   const at = me.train.at;
   if (!at) return null;
@@ -450,6 +456,14 @@ function transferPhase(v: View, plan: Plan | null): Action | null {
     }
   }
   if (best) return best.action;
+
+  // Dump cargo no card in hand wants any more, to make room.
+  const wanted = new Set(me.hand.flatMap((c) => c.offers.map((o) => o.commodity)));
+  for (const commodity of me.train.load) {
+    if (wanted.has(commodity)) continue;
+    const action: Action = { type: 'DROP_LOAD', player: me.id, commodity };
+    if (legal(state, action)) return action;
+  }
 
   // Pick up the planned cargo, one unit.
   if (plan?.source && !me.train.load.includes(plan.commodity) && plan.source.city?.name === city.name) {
@@ -479,7 +493,7 @@ export function chooseBotAction(state: GameState): Action | null {
       action = movePhase(v, plan);
       break;
     case 'transfer':
-      action = transferPhase(v, plan);
+      action = cargoAction(v, plan);
       break;
     case 'end':
       break;

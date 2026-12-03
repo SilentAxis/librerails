@@ -5,6 +5,7 @@ import type { Action } from './actions.js';
 import type { GameState, Player, PlayerId, TrackSegment, TurnPhase } from './types.js';
 import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid.js';
 import { terrainBuildCost } from './ruleset.js';
+import { bridgeCost } from './crossings.js';
 
 export type ReduceResult =
   | { readonly ok: true; readonly state: GameState }
@@ -107,6 +108,8 @@ export function reduce(state: GameState, action: Action): ReduceResult {
       return loadCargo(state, actor, action);
     case 'UNLOAD':
       return unloadCargo(state, actor, action);
+    case 'DROP_LOAD':
+      return dropCargo(state, actor, action);
     case 'END_PHASE':
       return endPhase(state);
     default: {
@@ -154,7 +157,7 @@ function buildTrack(
   if (aOwned && !bOwned) cost = costB;
   else if (bOwned && !aOwned) cost = costA;
   else cost = Math.max(costA, costB);
-  cost = Math.max(1, cost);
+  cost = Math.max(1, cost) + bridgeCost(state, action.a, action.b);
 
   if (state.turn.spentThisTurn + cost > state.ruleset.buildBudgetPerTurn) {
     return err('that would exceed your build budget for this turn');
@@ -257,15 +260,36 @@ function moveTrain(
 }
 
 /* ------------------------------------------------------------------ */
-/* Transfer phase                                                      */
+/* Cargo: during the move (at any city the train stands on) or after   */
 /* ------------------------------------------------------------------ */
+
+/** Cargo can be handled while moving, stopping at a city on the way, or in the transfer phase. */
+const cargoPhase = (state: GameState): boolean => state.turn.phase === 'move' || state.turn.phase === 'transfer';
+const CARGO_PHASE_ERROR = 'cargo is loaded, delivered or dropped during your move or transfer phase';
+
+function dropCargo(
+  state: GameState,
+  actor: Player,
+  action: Extract<Action, { type: 'DROP_LOAD' }>,
+): ReduceResult {
+  if (!cargoPhase(state)) return err(CARGO_PHASE_ERROR);
+  const at = actor.train.at;
+  if (!at) return err('your train is not on the board');
+  if (!milepostAt(state.board, at)?.city) return err('you can only drop cargo at a city');
+  const idx = actor.train.load.indexOf(action.commodity);
+  if (idx < 0) return err(`your train is not carrying ${action.commodity}`);
+  const load = actor.train.load.slice();
+  load.splice(idx, 1);
+  const players = updatePlayer(state.players, actor.id, (p) => ({ ...p, train: { ...p.train, load } }));
+  return ok({ ...state, players });
+}
 
 function loadCargo(
   state: GameState,
   actor: Player,
   action: Extract<Action, { type: 'LOAD' }>,
 ): ReduceResult {
-  if (state.turn.phase !== 'transfer') return err('not the transfer phase');
+  if (!cargoPhase(state)) return err(CARGO_PHASE_ERROR);
   const at = actor.train.at;
   if (!at) return err('your train is not on the board');
   const mp = milepostAt(state.board, at);
@@ -289,7 +313,7 @@ function unloadCargo(
   actor: Player,
   action: Extract<Action, { type: 'UNLOAD' }>,
 ): ReduceResult {
-  if (state.turn.phase !== 'transfer') return err('not the transfer phase');
+  if (!cargoPhase(state)) return err(CARGO_PHASE_ERROR);
   const at = actor.train.at;
   if (!at) return err('your train is not on the board');
   const mp = milepostAt(state.board, at);

@@ -51,6 +51,8 @@ function playOut(start: GameState, maxTurns: number) {
   let s = start;
   let turns = 0;
   let deliveries = 0;
+  let drops = 0;
+  let enRoute = 0;
   let actionsThisTurn = 0;
   let longestTurn = 0;
   while (!s.winner && turns < maxTurns) {
@@ -59,6 +61,8 @@ function playOut(start: GameState, maxTurns: number) {
     const r = reduce(s, action!);
     if (!r.ok) throw new Error(`bot chose an illegal action ${JSON.stringify(action)}: ${r.error}`);
     if (action!.type === 'UNLOAD') deliveries++;
+    if (action!.type === 'UNLOAD' && s.turn.phase === 'move') enRoute++;
+    if (action!.type === 'DROP_LOAD') drops++;
     actionsThisTurn++;
     if (r.state.turn.player !== s.turn.player) {
       turns++;
@@ -67,7 +71,7 @@ function playOut(start: GameState, maxTurns: number) {
     }
     s = r.state;
   }
-  return { state: s, turns, deliveries, longestTurn };
+  return { state: s, turns, deliveries, drops, enRoute, longestTurn };
 }
 
 // These play whole games, which takes a few seconds on a slow CI runner.
@@ -85,6 +89,12 @@ describe('chooseBotAction', { timeout: 60_000 }, () => {
     expect(state.track.length).toBeGreaterThan(0);
     expect(me.train.at).not.toBeNull();
     expect(deliveries).toBeGreaterThan(0);
+  });
+
+  it('delivers while moving, without waiting for the transfer phase', () => {
+    const { deliveries, enRoute } = playOut(newGame(2, 4), 200);
+    expect(deliveries).toBeGreaterThan(0);
+    expect(enRoute).toBeGreaterThan(0);
   });
 
   it('plays a whole game to a win', () => {

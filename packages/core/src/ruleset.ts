@@ -32,6 +32,7 @@ export const DEFAULT_RULESET: Ruleset = {
   wealthGoal: 250,
   trainTiers: DEFAULT_TRAIN_TIERS,
   terrainCost: DEFAULT_TERRAIN_COST,
+  riverCrossingCost: 2,
 };
 
 export function terrainBuildCost(ruleset: Ruleset, terrain: Terrain): number {

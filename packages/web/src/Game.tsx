@@ -258,10 +258,15 @@ function ActionBar(props: {
         : movePreview.error!;
       tone = movePreview.ok ? 'ok' : 'bad';
     } else {
-      status = props.trainPlaced ? 'Drag from your train along your track' : 'Tap a city to place your train';
+      const atCity = active.train.at ? milepostAt(game.board, active.train.at)?.city : undefined;
+      status = !props.trainPlaced
+        ? 'Tap a city to place your train'
+        : atCity
+          ? `At ${atCity.name}: load or deliver in the Train tab, or drag on along your track`
+          : 'Drag from your train along your track';
     }
   } else {
-    status = 'Load or deliver cargo in the Train tab';
+    status = 'Load, deliver or drop cargo in the Train tab';
   }
 
   const meter =
@@ -343,6 +348,8 @@ function TrainPanel({
   const at = me.train.at;
   const city = at ? milepostAt(game.board, at)?.city : undefined;
   const phase = game.turn.phase;
+  // Cargo is handled at a city while moving (stopping on the way) or after the move.
+  const cargoHere = myTurn && (phase === 'move' || phase === 'transfer') && !!city;
 
   const deliveries = city
     ? me.hand.flatMap((card) =>
@@ -382,15 +389,30 @@ function TrainPanel({
         <div className="muted">Cargo</div>
         <div className="chips">
           {me.train.load.length === 0 && <span className="muted">empty</span>}
-          {me.train.load.map((c, i) => (
-            <span key={i} className="chip">
-              {c}
-            </span>
-          ))}
+          {me.train.load.map((c, i) => {
+            const drop: Action = { type: 'DROP_LOAD', player: me.id, commodity: c };
+            return (
+              <span key={i} className="chip">
+                {c}
+                {cargoHere && (
+                  <button
+                    type="button"
+                    className="chip-x"
+                    title={`Drop ${c} here for nothing, to make room`}
+                    aria-label={`Drop ${c}`}
+                    disabled={!allowed(game, drop)}
+                    onClick={() => conn.intent(drop)}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            );
+          })}
         </div>
       </div>
 
-      {myTurn && phase === 'transfer' && city && (
+      {cargoHere && city && (
         <div className="stack">
           <h4>At {city.name}</h4>
           <div className="chips">

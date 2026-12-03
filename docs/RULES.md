@@ -34,15 +34,22 @@ Each turn has ordered phases:
 
 1. **Build / upgrade.** Spend up to a per-turn **build budget** to add track
    segments adjacent to your existing network (or to a legal start). Pay the
-   terrain cost of each milepost reached. Crossing rivers/seas and entering
-   cities may add surcharges. Optionally spend to **upgrade your train**
-   (faster, or larger capacity).
+   terrain cost of each milepost reached. A segment that crosses a river
+   needs a **bridge**, which adds a surcharge (default: $2). Optionally spend
+   to **upgrade your train** (faster, or larger capacity).
 2. **Move.** Move your train along track you own (or pay to use track owned by
    others, if that rule is enabled) up to your train's **speed** in mileposts.
+   You may stop at any city on the way to load, deliver or drop cargo, then
+   carry on with the mileposts you have left.
 3. **Load / unload.** At a city, pick up commodities it produces (up to your
    train's capacity) and/or drop off commodities to satisfy a held demand.
 4. **Deliver & redraw.** When a drop-off matches a demand card, collect the
    payout, discard that card, and draw a replacement.
+
+**Dropping cargo.** At any city, during your move or after it, you may dump a
+load you no longer want, for no payout. This frees room for a better load:
+picking up goods on speculation, before you hold a demand for them, is a fair
+strategy.
 
 **Undo.** During your turn you may take back your actions one at a time,
 moving back across phases if needed (for example, to undo a move and load

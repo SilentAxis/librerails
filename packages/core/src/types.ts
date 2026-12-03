@@ -135,6 +135,8 @@ export interface Ruleset {
   readonly wealthGoal: number;
   readonly trainTiers: readonly TrainTier[];
   readonly terrainCost: Readonly<Record<Terrain, number>>;
+  /** Bridge surcharge for a segment that crosses a river (none if left out). */
+  readonly riverCrossingCost?: number;
 }
 
 export interface TurnState {

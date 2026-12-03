@@ -165,6 +165,78 @@ describe('UNLOAD', () => {
   });
 });
 
+describe('cargo during the move', () => {
+  const move = { player: 0, phase: 'move' as const, spentThisTurn: 0, movedThisTurn: 0 };
+  const card = { id: 'd1', offers: [{ commodity: 'grain', city: 'A', payout: 30 }] };
+
+  it('loads at a city, keeps moving with the speed left, and delivers on the way', () => {
+    let s = state({ players: [player({ hand: [card], train: { tier: 0, at: B, load: [] } })], turn: move });
+    const steps = [
+      { type: 'LOAD', player: P1, commodity: 'grain' },
+      { type: 'MOVE_TRAIN', player: P1, path: [B, M, A] },
+      { type: 'UNLOAD', player: P1, commodity: 'grain', cardId: 'd1' },
+    ] as const;
+    for (const a of steps) {
+      const r = reduce(s, a);
+      if (!r.ok) throw new Error(`${a.type}: ${r.error}`);
+      s = r.state;
+    }
+    const p = s.players[0]!;
+    expect(s.turn.phase).toBe('move');
+    expect(s.turn.movedThisTurn).toBe(2);
+    expect(p.cash).toBe(80);
+    expect(p.train.load).toEqual([]);
+  });
+
+  it('rejects loading between cities', () => {
+    const r = reduce(state({ players: [player({ train: { tier: 0, at: M, load: [] } })], turn: move }), {
+      type: 'LOAD',
+      player: P1,
+      commodity: 'grain',
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it('rejects cargo handling in the build phase', () => {
+    const build = { ...move, phase: 'build' as const };
+    const r = reduce(state({ players: [player({ train: { tier: 0, at: B, load: [] } })], turn: build }), {
+      type: 'LOAD',
+      player: P1,
+      commodity: 'grain',
+    });
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe('DROP_LOAD', () => {
+  const move = { player: 0, phase: 'move' as const, spentThisTurn: 0, movedThisTurn: 0 };
+  const loaded = (at: typeof A) => player({ cash: 10, train: { tier: 0, at, load: ['steel', 'grain'] } });
+
+  it('dumps one unit at any city for no payout, making room for another load', () => {
+    const r = reduce(state({ players: [loaded(B)], turn: move }), { type: 'DROP_LOAD', player: P1, commodity: 'steel' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state.players[0]!.train.load).toEqual(['grain']);
+    expect(r.state.players[0]!.cash).toBe(10);
+    const again = reduce(r.state, { type: 'LOAD', player: P1, commodity: 'grain' });
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.state.players[0]!.train.load).toEqual(['grain', 'grain']);
+  });
+
+  it('works in the transfer phase too', () => {
+    const transfer = { ...move, phase: 'transfer' as const };
+    const r = reduce(state({ players: [loaded(A)], turn: transfer }), { type: 'DROP_LOAD', player: P1, commodity: 'grain' });
+    expect(r.ok).toBe(true);
+  });
+
+  it('rejects dropping between cities, outside the move or transfer, or cargo not carried', () => {
+    const build = { ...move, phase: 'build' as const };
+    expect(reduce(state({ players: [loaded(M)], turn: move }), { type: 'DROP_LOAD', player: P1, commodity: 'steel' }).ok).toBe(false);
+    expect(reduce(state({ players: [loaded(B)], turn: build }), { type: 'DROP_LOAD', player: P1, commodity: 'steel' }).ok).toBe(false);
+    expect(reduce(state({ players: [loaded(B)], turn: move }), { type: 'DROP_LOAD', player: P1, commodity: 'wood' }).ok).toBe(false);
+  });
+});
+
 describe('UPGRADE_TRAIN', () => {
   const build = { player: 0, phase: 'build' as const, spentThisTurn: 0, movedThisTurn: 0 };
 
