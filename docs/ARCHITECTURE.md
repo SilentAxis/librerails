@@ -69,10 +69,23 @@ for *what the game is*; everything else is transport and presentation.
 
 ## Networking model
 
-- Transport: WebSocket, JSON messages initially (binary/diff later if needed).
-- Message kinds: `JoinRoom`, `Intent` (client→server), `StateSync`, `StateDiff`,
-  `Error`, `Chat` (server→client).
-- The server rejects illegal intents and never trusts client-computed state.
+- Transport: WebSocket at `/ws`, JSON messages (binary/diff later if needed).
+  The types live in `packages/server/src/protocol.ts`.
+- Client → server: `CreateRoom`, `JoinRoom` (new seat by `name`, or reclaim a
+  seat by `token`), `LeaveSeat` (lobby only), `StartGame` (host only),
+  `Intent` (an engine `Action`), `Chat`.
+- Server → client: `Hello`, `RoomCreated`, `Joined` (seat id + secret token,
+  sent only to that connection), `RoomState` (public room view, never tokens),
+  `StateSync` (full engine state), `Chat`, `Error`.
+- The server rejects illegal intents and never trusts client-computed state. A
+  connection may only send intents for seats it holds; one connection may hold
+  several seats (hot-seat).
+- Reconnection: a client keeps its seat token and sends `JoinRoom` with it;
+  that takes the seat over from any stale connection.
+- Persistence: after every change the room (seats with hashed tokens, engine
+  state, and the accepted-action log) is written to `DATA_DIR/<ROOM>.json`
+  (write-then-rename) and restored on startup.
+- HTTP: `/healthz`, `/api/maps`, `/api/rooms/<ROOM>`.
 
 ## Why web + container
 

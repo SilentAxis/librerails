@@ -6,8 +6,32 @@ import { areAdjacent, asPlayerId, sameCoord, segmentKey } from '@librerails/core
 import type { Action, Coord, GameState, Milepost } from '@librerails/core';
 
 type ServerMessage =
-  | { type: 'StateSync'; state: GameState }
+  | { type: 'Hello'; protocol: number }
+  | { type: 'RoomCreated'; roomId: string }
+  | { type: 'Joined'; roomId: string; seat: string; token: string }
+  | { type: 'RoomState'; room: { id: string; status: string; host: string | null } }
+  | { type: 'StateSync'; roomId: string; state: GameState }
+  | { type: 'Chat'; roomId: string; from: string; text: string }
   | { type: 'Error'; error: string };
+
+/*
+ * Minimal hot-seat bootstrap until the M4 lobby UI exists: the room id lives
+ * in the URL hash and this browser's seat tokens in localStorage, so a reload
+ * reconnects to the same game.
+ */
+const HOT_SEAT_NAMES = ['Player 1', 'Player 2'];
+const tokensKey = (roomId: string): string => `librerails:tokens:${roomId}`;
+const loadTokens = (roomId: string): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(tokensKey(roomId)) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+};
+const saveToken = (roomId: string, token: string): void => {
+  const tokens = loadTokens(roomId);
+  if (!tokens.includes(token)) localStorage.setItem(tokensKey(roomId), JSON.stringify([...tokens, token]));
+};
 
 const TERRAIN_FILL: Record<string, string> = {
   plain: '#2f6b3a',
@@ -25,6 +49,8 @@ const toXY = (c: Coord): { x: number; y: number } => ({
 
 export function App() {
   const wsRef = useRef<WebSocket | null>(null);
+  const roomRef = useRef<string | null>(null);
+  const [seats, setSeats] = useState<string[]>([]);
   const [state, setState] = useState<GameState | null>(null);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +61,8 @@ export function App() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     wsRef.current = ws;
+    const out = (m: unknown): void => ws.send(JSON.stringify(m));
+    let freshSeats = 0; // seats taken in a room this page just created
     ws.onopen = () => setStatus('connected');
     ws.onclose = () => setStatus('disconnected');
     ws.onmessage = (ev) => {
@@ -44,18 +72,44 @@ export function App() {
       } catch {
         return;
       }
-      if (msg.type === 'StateSync') {
-        setState(msg.state);
-        setError(null);
-      } else if (msg.type === 'Error') {
-        setError(msg.error);
+      switch (msg.type) {
+        case 'Hello': {
+          const existing = location.hash.slice(1);
+          const tokens = existing ? loadTokens(existing) : [];
+          if (existing && tokens.length > 0) {
+            roomRef.current = existing;
+            for (const token of tokens) out({ type: 'JoinRoom', roomId: existing, token });
+          } else {
+            out({ type: 'CreateRoom', mapId: 'demo-loop' });
+          }
+          break;
+        }
+        case 'RoomCreated':
+          roomRef.current = msg.roomId;
+          history.replaceState(null, '', `#${msg.roomId}`);
+          freshSeats = -HOT_SEAT_NAMES.length;
+          for (const name of HOT_SEAT_NAMES) out({ type: 'JoinRoom', roomId: msg.roomId, name });
+          break;
+        case 'Joined':
+          saveToken(msg.roomId, msg.token);
+          setSeats((prev) => (prev.includes(msg.seat) ? prev : [...prev, msg.seat]));
+          // A fresh room starts once every hot-seat player is seated.
+          if (freshSeats < 0 && ++freshSeats === 0) out({ type: 'StartGame', roomId: msg.roomId });
+          break;
+        case 'StateSync':
+          setState(msg.state);
+          setError(null);
+          break;
+        case 'Error':
+          setError(msg.error);
+          break;
       }
     };
     return () => ws.close();
   }, []);
 
   function send(action: Action): void {
-    wsRef.current?.send(JSON.stringify({ type: 'Intent', action }));
+    wsRef.current?.send(JSON.stringify({ type: 'Intent', roomId: roomRef.current, action }));
   }
 
   function onMilepostClick(c: Coord): void {
@@ -171,7 +225,7 @@ export function App() {
             <div className="row">
               <label htmlFor="me">Control:</label>
               <select id="me" value={me} onChange={(e) => setMe(e.target.value)}>
-                {state.players.map((p) => (
+                {state.players.filter((p) => seats.includes(p.id)).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>

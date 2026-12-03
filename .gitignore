@@ -29,6 +29,7 @@ npm-debug.log*
 
 # Runtime data / persistence snapshots
 /data/
+packages/server/data/
 *.lrsave
 
 # --- IP SAFETY ---
