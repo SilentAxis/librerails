@@ -62,9 +62,17 @@ function decode(bytes: Uint8Array): string {
 const MILEPOST_TERRAIN: Readonly<Record<string, Terrain>> = {
   N: 'plain',
   M: 'mountain',
-  H: 'hill', // inferred, see the format notes
   C: 'plain', // a city; the city itself comes from [cities]
 };
+
+/** Grid points marked as water (coasts, sounds, lake shores): no milepost. */
+const WATER_CODES: ReadonlySet<string> = new Set(['H']);
+
+/**
+ * Drawing-point codes that separate land from water: coastline (O), lake
+ * shore (L) and border (Y). Rivers (R) and barriers (B) run through land.
+ */
+const DIVIDER_CODES = /[OLY]/;
 
 const CITY_SIZE: Readonly<Record<string, CitySize>> = { '0': 'small', '1': 'medium', '2': 'major' };
 
@@ -137,13 +145,18 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
     cities.set(cname, { name: cname, size: s, produces, great: s === 'major' });
   }
 
-  const mileposts = new Map<string, LrMilepost>();
   const unknownCodes = new Map<string, number>();
   let finegrid = 0;
   let badPositions = 0;
   let duplicates = 0;
   const usedCities = new Set<string>();
 
+  // Pass 1: the listed grid points, and the drawing points that divide land
+  // from water.
+  const listed = new Map<string, { x: number; y: number; code: string; cityName: string }>();
+  const dividers: GridPoint[] = [];
+  let maxX = 0;
+  let maxY = 0;
   for (const line of dots) {
     const f = line.split(';');
     const pos = parsePosition(f[0]?.trim() ?? '');
@@ -151,40 +164,74 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
       badPositions++;
       continue;
     }
+    maxX = Math.max(maxX, pos.x);
+    maxY = Math.max(maxY, pos.y);
+    const code = (f[1] ?? '').trim().toUpperCase();
     if (!pos.milepost) {
       finegrid++;
+      if (DIVIDER_CODES.test(code)) dividers.push(pos);
       continue;
     }
-    const ax = toAxial(pos);
-    if (!ax) {
+    if (!toAxial(pos)) {
       badPositions++;
       continue;
     }
-    const code = (f[1] ?? '').trim().toUpperCase();
-    let terrain = MILEPOST_TERRAIN[code];
-    if (!terrain) {
-      unknownCodes.set(code, (unknownCodes.get(code) ?? 0) + 1);
-      terrain = 'plain';
-    }
-    const key = `${ax.q},${ax.r}`;
-    if (mileposts.has(key)) {
+    const key = `${pos.x},${pos.y}`;
+    if (listed.has(key)) {
       duplicates++;
       continue;
     }
+    listed.set(key, { x: pos.x, y: pos.y, code, cityName: (f[3] ?? '').trim() });
+  }
+  if (listed.size === 0) throw new ImportError('the file has no mileposts');
+
+  // The grid covers milepostsx × milepostsy mileposts, 4 quarter-units apart.
+  const mx = Number(meta.get('milepostsx'));
+  const my = Number(meta.get('milepostsy'));
+  const width = Number.isInteger(mx) && mx > 0 ? 4 * mx + 1 : maxX + 3;
+  const height = Number.isInteger(my) && my > 0 ? 4 * my : maxY + 3;
+  const land = landMask(width, height, dividers, [...listed.values()]);
+
+  // Pass 2: every grid point on land is a milepost. Listed points carry
+  // their terrain or city; unlisted ones are plain.
+  const mileposts = new Map<string, LrMilepost>();
+  let added = 0;
+  let water = 0;
+  const points = new Map(listed);
+  for (let x = 2; x < width; x += 4) {
+    for (let y = (x - 2) % 8 === 0 ? 2 : 0; y < height; y += 4) {
+      const key = `${x},${y}`;
+      if (!points.has(key) && land(x, y)) points.set(key, { x, y, code: '', cityName: '' });
+    }
+  }
+  for (const p of points.values()) {
+    const ax = toAxial(p)!;
+    if (WATER_CODES.has(p.code)) {
+      water++;
+      continue;
+    }
+    let terrain: Terrain;
+    if (!p.code) {
+      added++;
+      terrain = 'plain';
+    } else {
+      const t = MILEPOST_TERRAIN[p.code];
+      if (!t) unknownCodes.set(p.code, (unknownCodes.get(p.code) ?? 0) + 1);
+      terrain = t ?? 'plain';
+    }
     let city: LrCity | undefined;
-    if (code === 'C') {
-      const cname = (f[3] ?? '').trim();
-      city = cities.get(cname);
+    if (p.code === 'C') {
+      city = cities.get(p.cityName);
       if (!city) {
-        warnings.push(`a city milepost names "${cname}", which is not in [cities]; imported as plain`);
-      } else if (usedCities.has(cname)) {
-        warnings.push(`city "${cname}" appears on more than one milepost; kept the first`);
+        warnings.push(`a city milepost names "${p.cityName}", which is not in [cities]; imported as plain`);
+      } else if (usedCities.has(p.cityName)) {
+        warnings.push(`city "${p.cityName}" appears on more than one milepost; kept the first`);
         city = undefined;
       } else {
-        usedCities.add(cname);
+        usedCities.add(p.cityName);
       }
     }
-    mileposts.set(key, { q: ax.q, r: ax.r, terrain, ...(city ? { city } : {}) });
+    mileposts.set(`${ax.q},${ax.r}`, { q: ax.q, r: ax.r, terrain, ...(city ? { city } : {}) });
   }
 
   if (mileposts.size === 0) throw new ImportError('the file has no mileposts');
@@ -192,8 +239,10 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
   for (const [code, n] of unknownCodes) {
     warnings.push(`${n} milepost(s) use terrain code "${code}", which is not understood yet; imported as plain`);
   }
+  if (added > 0) warnings.push(`${added} unlisted grid point(s) on land added as plain mileposts`);
+  if (water > 0) warnings.push(`${water} grid point(s) marked as water left out`);
   if (finegrid > 0) {
-    warnings.push(`${finegrid} river/lake/coastline drawing point(s) skipped: water crossings are not supported yet`);
+    warnings.push(`${finegrid} river/lake/coastline drawing point(s) used only to find the land: water crossings are not supported yet`);
   }
   if (badPositions > 0) warnings.push(`${badPositions} grid point(s) with unreadable positions skipped`);
   if (duplicates > 0) warnings.push(`${duplicates} duplicate milepost(s) skipped`);
@@ -215,6 +264,80 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
       mileposts: [...mileposts.values()],
     },
     warnings,
+  };
+}
+
+/**
+ * Which grid points are land. Coastline, lake-shore and border drawing points
+ * are walls (thickened by one unit to close the gaps between them) that cut
+ * the grid into regions; a region is land when most of the listed mileposts
+ * in it are not water. A point on a wall takes the majority of the regions
+ * around it. Without any walls, everything is land.
+ */
+function landMask(
+  width: number,
+  height: number,
+  walls: readonly GridPoint[],
+  listed: readonly { x: number; y: number; code: string }[],
+): (x: number, y: number) => boolean {
+  const idx = (x: number, y: number): number => y * width + x;
+  const inside = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < width && y < height;
+  const wall = new Uint8Array(width * height);
+  for (const p of walls) {
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) if (inside(p.x + dx, p.y + dy)) wall[idx(p.x + dx, p.y + dy)] = 1;
+  }
+
+  // Regions: 4-connected flood fill over the cells that are not walls.
+  const region = new Int32Array(width * height).fill(-1);
+  let regions = 0;
+  const queue: number[] = [];
+  for (let start = 0; start < region.length; start++) {
+    if (wall[start] || region[start]! >= 0) continue;
+    region[start] = regions;
+    queue.length = 0;
+    queue.push(start);
+    for (let k = 0; k < queue.length; k++) {
+      const j = queue[k]!;
+      const x = j % width;
+      const y = (j - x) / width;
+      for (const [nx, ny] of [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ] as const) {
+        if (!inside(nx, ny)) continue;
+        const n = idx(nx, ny);
+        if (!wall[n] && region[n]! < 0) {
+          region[n] = regions;
+          queue.push(n);
+        }
+      }
+    }
+    regions++;
+  }
+
+  const votes = new Int32Array(regions);
+  for (const p of listed) {
+    if (!inside(p.x, p.y)) continue;
+    const r = region[idx(p.x, p.y)]!;
+    if (r >= 0) votes[r]! += WATER_CODES.has(p.code) ? -1 : 1;
+  }
+  const isLandRegion = (r: number): boolean => r >= 0 && votes[r]! > 0;
+
+  return (x, y) => {
+    if (!inside(x, y)) return false;
+    const r = region[idx(x, y)]!;
+    if (r >= 0) return isLandRegion(r);
+    let score = 0;
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dy = -2; dy <= 2; dy++) {
+        if (!inside(x + dx, y + dy)) continue;
+        const n = region[idx(x + dx, y + dy)]!;
+        if (n >= 0) score += isLandRegion(n) ? 1 : -1;
+      }
+    return score > 0;
   };
 }
 

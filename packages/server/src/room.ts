@@ -66,6 +66,14 @@ export function newRoomId(): string {
   return id;
 }
 
+/**
+ * Two demand cards per city, never fewer than 24: on a big map a small deck
+ * runs out long before anyone can reach the wealth goal.
+ */
+export function deckSizeFor(board: Board): number {
+  return Math.max(24, 2 * board.mileposts.filter((m) => m.city).length);
+}
+
 export class Room {
   private snap: RoomSnapshot;
 
@@ -231,7 +239,7 @@ export class Room {
       id: asGameId(this.snap.id),
       board,
       players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
-      demandDeck: generateDemandDeck(board, { seed }),
+      demandDeck: generateDemandDeck(board, { seed, size: deckSizeFor(board) }),
       seed,
     });
     this.snap = { ...this.snap, status: 'playing', seed, game, log: [] };

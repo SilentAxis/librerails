@@ -21,7 +21,7 @@ const FIXTURE = [
   'AG4;M', //            x=6,  y=4 → (1, 0)
   'AK2;N', //            x=10, y=2 → (2,-1)
   'AK6;C;;Betaburg', //  x=10, y=6 → (2, 0) city
-  'AC6;H', //            x=2,  y=6 → (0, 1)
+  'AC6;H', //            x=2,  y=6 → (0, 1) water
   'AO4;Q', //            x=14, y=4 → (3,-1) unknown code
   'ab3;R', //            fine-grid river point
   'ab5;O', //            fine-grid coastline point
@@ -77,12 +77,18 @@ describe('convertLegacyMap', () => {
     expect(map.name).toBe('Test Plains');
     expect(map.id).toBe('imported-test-plains');
     expect(map.layout).toBe('flat');
-    expect(map.mileposts).toHaveLength(6);
     expect(at(0, 0)?.city).toEqual({ name: 'Alphaton', size: 'major', produces: ['widgets', 'gizmos'], great: true });
     expect(at(2, 0)?.city).toMatchObject({ name: 'Betaburg', size: 'small', produces: [] });
     expect(at(1, 0)?.terrain).toBe('mountain');
-    expect(at(0, 1)?.terrain).toBe('hill');
     expect(at(2, -1)?.terrain).toBe('plain');
+  });
+
+  it('fills the whole grid: unlisted points on land are plain, water points are left out', () => {
+    // 4 × 2 grid = 8 points: 6 listed (one of them water) plus 2 unlisted.
+    expect(map.mileposts).toHaveLength(7);
+    expect(at(1, -1)?.terrain).toBe('plain');
+    expect(at(3, -2)?.terrain).toBe('plain');
+    expect(at(0, 1)).toBeUndefined();
   });
 
   it('marks the result as the user’s own, not redistributable', () => {
@@ -95,6 +101,8 @@ describe('convertLegacyMap', () => {
     expect(all).toMatch(/terrain code "Q"/);
     expect(at(3, -1)?.terrain).toBe('plain');
     expect(all).toMatch(/2 river\/lake\/coastline drawing point/);
+    expect(all).toMatch(/2 unlisted grid point\(s\) on land added/);
+    expect(all).toMatch(/1 grid point\(s\) marked as water/);
     expect(all).toMatch(/1 grid point\(s\) with unreadable positions/);
     expect(all).toMatch(/1 duplicate milepost/);
     expect(all).toMatch(/1 city record\(s\) have no milepost/);
@@ -104,6 +112,32 @@ describe('convertLegacyMap', () => {
   it('rejects files that are not maps', () => {
     expect(() => convertLegacyMap(bytes('[other]\r\nx=1'))).toThrow(ImportError);
     expect(() => convertLegacyMap(bytes('[map]\r\nname=Empty\r\n[dots]\r\n'))).toThrow(/no mileposts/);
+  });
+});
+
+describe('land and water', () => {
+  // A coastline (lowercase O points) runs down x = 8 and splits the grid:
+  // a city on the west side, a water point on the east side.
+  const coast = Array.from({ length: 8 }, (_, y) => `ai${y};O`);
+  const file = [
+    '[map]',
+    'name=Coast Test',
+    'milepostsx=4',
+    'milepostsy=2',
+    '[dots]',
+    'AC2;C;;Westport',
+    'AO4;H',
+    ...coast,
+    '[cities]',
+    'Westport;1;0;0;Fish;;0;1',
+  ].join('\r\n');
+
+  it('adds unlisted points only on the land side of the coastline', () => {
+    const { map } = convertLegacyMap(bytes(file));
+    const keys = map.mileposts.map((m) => `${m.q},${m.r}`).sort();
+    // West of the coast: x = 2 and 6 → q = 0 and 1. East (q = 2, 3) is sea.
+    expect(keys).toEqual(['0,0', '0,1', '1,-1', '1,0']);
+    expect(map.mileposts.every((m) => m.q <= 1)).toBe(true);
   });
 });
 

@@ -6,7 +6,7 @@ import { loadBuiltinBoard } from '@librerails/mapfmt';
 import { Hub, type Conn } from './hub.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
 import { MemorySnapshotStore } from './store.js';
-import { MAX_SEATS } from './room.js';
+import { deckSizeFor, MAX_SEATS } from './room.js';
 
 class FakeConn implements Conn {
   readonly inbox: ServerMessage[] = [];
@@ -321,5 +321,22 @@ describe('Hub: computer players and quitting', () => {
     const { a, send, roomId } = room(true);
     send(a, { type: 'LeaveSeat', roomId, seat: 'p1' });
     expect(a.last('RoomState')!.room.host).toBeNull();
+  });
+});
+
+describe('deckSizeFor', () => {
+  it('deals two demand cards per city, never fewer than 24', () => {
+    const city = { name: 'X', size: 'small' as const, produces: [], great: false };
+    const board = (cities: number) => ({
+      id: 'b',
+      name: 'B',
+      mileposts: Array.from({ length: cities + 5 }, (_, i) => ({
+        coord: { q: i, r: 0 },
+        terrain: 'plain' as const,
+        ...(i < cities ? { city: { ...city, name: `C${i}` } } : {}),
+      })),
+    });
+    expect(deckSizeFor(board(3))).toBe(24);
+    expect(deckSizeFor(board(51))).toBe(102);
   });
 });

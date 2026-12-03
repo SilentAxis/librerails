@@ -49,12 +49,11 @@ with tests.
   warnings; flat-top hex layout so imported maps keep their shape.
 - ✅ `npm run import-map -- <file>` writes to the git-ignored `imports/`; the
   server lists those maps as "imported, your file" with an ownership notice.
-- Known bug: unlisted grid points are dropped, so an imported board keeps
-  only the explicitly coded mileposts and falls apart into islands (the
-  header gives a 63 × 36 grid, but only 701 points are listed). Unlisted
-  points inside the land are most likely plain mileposts; this needs
-  confirming, along with what `N` means.
-- Still to do: confirm the inferred `H` terrain code; water crossings (rivers,
+- ✅ Fills the whole grid: unlisted points on land become plain mileposts,
+  with land found from the file's coastline, lake and border points; `H`
+  marks water. (Before this, imported boards kept only the listed points and
+  fell apart into islands.)
+- Still to do: water crossings (rivers,
   lakes, coastlines) once the engine supports edge costs; optionally import
   the map's demand cards and rule parameters; in-browser import for
   self-hosted servers.

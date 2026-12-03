@@ -40,10 +40,30 @@ One record per point: `POS;CODES[;REGION[;NAME]]`
 - Letters: a base-26 column index, `x = (L1 − 'A') × 26 + (L2 − 'A')`.
 - Number: the row index `y`.
 - Coordinates are in **quarter-milepost** units.
-- **Uppercase** letters mark a **milepost**. **Lowercase** letters mark a
-  **fine-grid point** between mileposts, used to draw water features (see
-  below). Case only distinguishes the two; the column index is computed the
-  same way.
+- **Uppercase** letters mark a grid point that differs from the default:
+  a mountain, a city, a water point and so on. **Lowercase** letters mark a
+  **fine-grid point** between mileposts, used to draw water features and
+  borders (see below). Case only distinguishes the two; the column index is
+  computed the same way.
+
+### Which grid points are mileposts
+
+The grid has `milepostsx × milepostsy` points, and **every point on land is a
+milepost**. Only points that differ from a plain milepost need a record, so a
+file lists far fewer points than the board has. Points out at sea have no
+record either: the file does not say directly where the sea is.
+
+The importer works out land from the drawing points. Coastline (`O`),
+lake-edge (`L`) and border (`Y`) points are treated as walls, thickened by one
+unit to close the small gaps between them. Together with the edge of the
+grid they cut it into regions. A region is land when most of the listed
+points inside it are not water (`H`). A point that falls on a wall takes the
+majority of the regions around it. A file without such drawing points is all
+land.
+
+Checked against one map's own background image, this agrees on 99% of grid
+points. The disagreements are shoreline points, where the image test is
+itself approximate.
 
 ### Milepost geometry
 
@@ -65,9 +85,9 @@ These six file offsets map onto the six axial directions
 
 | code | meaning | LibreRails terrain |
 | --- | --- | --- |
-| `N` | clear milepost | `plain` |
+| `N` | clear milepost (also the default for unlisted land points) | `plain` |
 | `M` | mountain | `mountain` |
-| `H` | *inferred*: a distinct upland terrain that clusters in its own ranges, bordering clear ground rather than mountains | `hill` |
+| `H` | *inferred*: water. These points run along coasts, sounds and lake shores, almost all on the water side, and the reading program draws no milepost there | no milepost |
 | `C` | city milepost (`NAME` field links to `[cities]`) | `plain` + city |
 
 The reading program also knows alpine, swamp, jungle, forest, desert, water,
@@ -78,8 +98,10 @@ importer reports any code it does not know instead of guessing.
 
 The program's own statistics labels name river, lake edge, coastline, volcano,
 yellow/green border and barrier dots. Observed letters are `O R L Y B`, plus
-two-letter combinations where features meet. LibreRails has no edge features
-yet, so the importer skips these points (and says so).
+two-letter combinations where features meet. *Inferred* from where they lie:
+`O` coastline, `L` lake edge, `Y` border, `R` river, `B` barrier. LibreRails
+has no edge features yet, so the importer uses `O`, `L` and `Y` only to find
+the land (above) and skips the rest (and says so).
 
 ### `REGION`
 
