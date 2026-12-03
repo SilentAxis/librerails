@@ -316,6 +316,10 @@ input.code { letter-spacing: 4px; font-family: ui-monospace, monospace; text-tra
 .offer .arrow { color: var(--muted); }
 .offer .payout { color: var(--accent); font-weight: 700; }
 .offer.carrying { color: var(--ok); }
+.offer { cursor: pointer; border-radius: 6px; }
+.offer:hover, .offer:focus-visible, .offer.spotted { background: var(--panel-2); outline: none; }
+.key-source { color: rgb(255, 176, 32); font-weight: 600; }
+.key-dest { color: rgb(74, 163, 255); font-weight: 600; }
 
 .chat { display: flex; flex-direction: column; gap: 8px; height: 100%; }
 .chat-log { flex: 1; overflow: auto; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
