@@ -40,6 +40,15 @@ export interface BoardProps {
   readonly movePreview: MovePreview | null;
   /** Called with a milepost the user pressed, tapped or dragged onto. */
   readonly onPlanPoint: (c: Coord, kind: 'start' | 'extend') => void;
+  /** Cities to make flash, e.g. where a contract's goods come from and go to. */
+  readonly highlight?: BoardHighlight | null;
+}
+
+export interface BoardHighlight {
+  /** Cities producing the goods. */
+  readonly sources: readonly Coord[];
+  /** The city that wants them. */
+  readonly dest: Coord | null;
 }
 
 const TERRAIN_FILL: Record<string, string> = {
@@ -141,11 +150,15 @@ export function Board(props: BoardProps) {
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const raf = requestAnimationFrame(() =>
-      draw(ctx, dpr, size, cam, propsRef.current, hover),
-    );
+    // Flashing highlights need a frame loop; otherwise draw once per change.
+    let raf = 0;
+    const frame = (t: number): void => {
+      draw(ctx, dpr, size, cam, propsRef.current, hover, t);
+      if (propsRef.current.highlight) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, mode]);
+  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, props.highlight, mode]);
 
   /* ---- input ---- */
   const hitRadius = (pointerType: string, c: Camera): number => {
@@ -348,6 +361,7 @@ function draw(
   cam: Camera,
   p: BoardProps,
   hover: Coord | null,
+  time = 0,
 ): void {
   const { game } = p;
   const layout = game.board.layout ?? 'pointy';
@@ -539,6 +553,59 @@ function draw(
     }
   });
 
+  if (p.highlight) drawHighlight(ctx, game, p.highlight, toW, px, time);
+
+}
+
+const SOURCE_COLOR = '255, 176, 32';
+const DEST_COLOR = '74, 163, 255';
+
+/**
+ * Pulsing rings, sized in screen pixels so they stand out at any zoom, with
+ * the city's name so it can be found even where labels are thinned out.
+ */
+function drawHighlight(
+  ctx: CanvasRenderingContext2D,
+  game: GameState,
+  h: BoardHighlight,
+  toW: (c: Coord) => Point,
+  px: (n: number) => number,
+  time: number,
+): void {
+  const phase = (time % 1000) / 1000; // one pulse a second
+  const marks = [
+    ...h.sources.map((c) => ({ c, color: SOURCE_COLOR })),
+    ...(h.dest ? [{ c: h.dest, color: DEST_COLOR }] : []),
+  ];
+  for (const { c, color } of marks) {
+    const w = toW(c);
+    for (const lag of [0, 0.5]) {
+      const f = (phase + lag) % 1;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, px(10 + 26 * f), 0, Math.PI * 2);
+      ctx.lineWidth = px(4 * (1 - f) + 1);
+      ctx.strokeStyle = `rgba(${color}, ${1 - f})`;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(w.x, w.y, px(9), 0, Math.PI * 2);
+    ctx.lineWidth = px(3);
+    ctx.strokeStyle = `rgb(${color})`;
+    ctx.stroke();
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `700 ${px(13)}px system-ui, sans-serif`;
+  ctx.lineWidth = px(3);
+  for (const { c, color } of marks) {
+    const name = game.board.mileposts.find((m) => sameCoord(m.coord, c))?.city?.name;
+    if (!name) continue;
+    const w = toW(c);
+    ctx.strokeStyle = '#0b0e13';
+    ctx.fillStyle = `rgb(${color})`;
+    ctx.strokeText(name, w.x, w.y - px(40));
+    ctx.fillText(name, w.x, w.y - px(40));
+  }
 }
 
 function line(ctx: CanvasRenderingContext2D, a: Point, b: Point): void {

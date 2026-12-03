@@ -14,7 +14,7 @@ import {
   wealthGoal,
 } from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
-import { Board, type PlanMode } from './Board';
+import { Board, type BoardHighlight, type PlanMode } from './Board';
 import { BoardIndex } from './geometry';
 import type { GameConnection } from './net';
 import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute } from './planner';
@@ -39,6 +39,15 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
   const [plan, setPlan] = useState<Coord[]>([]);
   const [tab, setTab] = useState<Tab>('turn');
   const [sheetOpen, setSheetOpen] = useState(false);
+
+  // The contract offer being pointed at (or tapped): its cities flash on the board.
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const highlight = useMemo<BoardHighlight | null>(() => {
+    if (!spot) return null;
+    const sources = game.board.mileposts.filter((m) => m.city?.produces.includes(spot.commodity)).map((m) => m.coord);
+    const dest = game.board.mileposts.find((m) => m.city?.name === spot.city)?.coord ?? null;
+    return { sources, dest };
+  }, [spot, game.board]);
 
   // A new phase or turn starts with a clean plan.
   useEffect(() => setPlan([]), [game.turn.player, game.turn.phase]);
@@ -146,6 +155,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           trackPreview={trackPreview}
           movePreview={movePreview}
           onPlanPoint={onPlanPoint}
+          highlight={highlight}
         />
         <ActionBar
           game={game}
@@ -212,7 +222,9 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         </nav>
         <div className="panel-body">
           {tab === 'turn' && <TrainPanel conn={conn} game={game} me={mePlayer} myTurn={myTurn} />}
-          {tab === 'contracts' && <Contracts game={game} me={mePlayer} myTurn={myTurn} conn={conn} />}
+          {tab === 'contracts' && (
+            <Contracts game={game} me={mePlayer} myTurn={myTurn} conn={conn} spot={spot} onSpot={setSpot} />
+          )}
           {tab === 'players' && <Players game={game} conn={conn} bots={bots} />}
           {tab === 'chat' && <Chat conn={conn} game={game} me={me} />}
         </div>
@@ -481,17 +493,29 @@ function TrainPanel({
   );
 }
 
+/** A contract offer to show on the map. */
+interface Spot {
+  readonly commodity: string;
+  readonly city: string;
+}
+
 function Contracts({
   game,
   me,
   myTurn,
   conn,
+  spot,
+  onSpot,
 }: {
   game: GameState;
   me: Player | null;
   myTurn: boolean;
   conn: GameConnection;
+  spot: Spot | null;
+  onSpot: (s: Spot | null) => void;
 }) {
+  // Leaving the tab stops the flashing.
+  useEffect(() => () => onSpot(null), [onSpot]);
   if (!me) return <p className="muted">You are watching this game.</p>;
   const discard: Action = { type: 'DISCARD_HAND', player: me.id };
   const canDiscard = myTurn && !!game.ruleset.discardHand && allowed(game, discard);
@@ -516,7 +540,21 @@ function Contracts({
           {card.offers.map((o, i) => {
             const carrying = me.train.load.includes(o.commodity);
             return (
-              <div key={i} className={`offer${carrying ? ' carrying' : ''}`}>
+              <div
+                key={i}
+                className={`offer${carrying ? ' carrying' : ''}${spot?.commodity === o.commodity && spot.city === o.city ? ' spotted' : ''}`}
+                role="button"
+                tabIndex={0}
+                title={`Show where ${o.commodity} comes from and ${o.city} on the map`}
+                // Mouse: point at an offer to show it. Touch: tap to show, tap again to hide.
+                onPointerEnter={(e) => e.pointerType === 'mouse' && onSpot({ commodity: o.commodity, city: o.city })}
+                onPointerLeave={(e) => e.pointerType === 'mouse' && onSpot(null)}
+                onFocus={() => onSpot({ commodity: o.commodity, city: o.city })}
+                onBlur={() => onSpot(null)}
+                onClick={() =>
+                  onSpot(spot?.commodity === o.commodity && spot.city === o.city ? null : { commodity: o.commodity, city: o.city })
+                }
+              >
                 <span className="commodity">{o.commodity}</span>
                 <span className="arrow">→</span>
                 <span className="grow">{o.city}</span>
@@ -527,6 +565,10 @@ function Contracts({
         </div>
       ))}
       <p className="hint">Each card is one contract: deliver any one of its offers. Offers for cargo you carry are highlighted.</p>
+      <p className="hint">
+        Point at (or tap) an offer to make its cities flash on the map: <span className="key-source">orange</span> where the
+        goods come from, <span className="key-dest">blue</span> where they are wanted.
+      </p>
       <p className="hint">Deck: {game.demandDeck.length} cards left.</p>
     </div>
   );
