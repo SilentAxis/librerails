@@ -74,7 +74,12 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     [me, mode, game, trainAt],
   );
 
-  const undo = useCallback(() => setPlan((p) => p.slice(0, -1)), []);
+  // One Undo: drop the last planned point, or with nothing planned take back
+  // the last action of the turn (a phase change included).
+  const undo = useCallback(() => {
+    if (plan.length > 0) setPlan((p) => p.slice(0, -1));
+    else if (me && conn.canUndo) conn.undo(me);
+  }, [plan.length, me, conn]);
   const clear = useCallback(() => setPlan([]), []);
 
   const canCommit =
@@ -91,20 +96,30 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     if (me) conn.intent({ type: 'END_PHASE', player: me });
   }, [me, conn]);
 
+  // Load/deliver is the last real step: End turn skips the empty end phase.
+  const endTurn = useCallback(() => {
+    if (!me) return;
+    const steps = phase === 'transfer' ? 2 : 1;
+    for (let i = 0; i < steps; i++) conn.intent({ type: 'END_PHASE', player: me });
+  }, [me, conn, phase]);
+
   // Keyboard shortcuts (ignored while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (e.key === 'Escape') clear();
-      else if (e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && e.key === 'z')) {
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+        e.preventDefault();
+        undo();
+      } else if (e.key === 'Backspace' && plan.length > 0) {
         e.preventDefault();
         undo();
       } else if (e.key === 'Enter' && canCommit) commit();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clear, undo, commit, canCommit]);
+  }, [clear, undo, commit, canCommit, plan.length]);
 
   const winner = game.winner ? game.players.find((p) => p.id === game.winner) : undefined;
 
@@ -128,6 +143,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           myTurn={myTurn}
           mode={mode}
           planLength={plan.length}
+          canUndoAction={conn.canUndo}
           trackPreview={trackPreview}
           movePreview={movePreview}
           trainPlaced={!!trainAt}
@@ -136,6 +152,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           onClear={clear}
           onCommit={commit}
           onEndPhase={endPhase}
+          onEndTurn={endTurn}
         />
         {conn.error && (
           <div className="toast" role="alert" onClick={conn.clearError}>
@@ -202,6 +219,7 @@ function ActionBar(props: {
   myTurn: boolean;
   mode: PlanMode;
   planLength: number;
+  canUndoAction: boolean;
   trackPreview: ReturnType<typeof previewTrack> | null;
   movePreview: ReturnType<typeof previewMove> | null;
   trainPlaced: boolean;
@@ -210,6 +228,7 @@ function ActionBar(props: {
   onClear: () => void;
   onCommit: () => void;
   onEndPhase: () => void;
+  onEndTurn: () => void;
 }) {
   const { game, active, myTurn, mode, trackPreview, movePreview } = props;
   const budget = game.ruleset.buildBudgetPerTurn;
@@ -272,11 +291,18 @@ function ActionBar(props: {
       </div>
       {myTurn && (
         <div className="ab-buttons">
+          <button
+            type="button"
+            className="ghost"
+            onClick={props.onUndo}
+            disabled={props.planLength === 0 && !props.canUndoAction}
+            aria-label={props.planLength > 0 ? 'Undo last planned point' : 'Undo your last action'}
+            title={props.planLength > 0 ? 'Undo last planned point' : 'Undo your last action (deliveries are final)'}
+          >
+            Undo
+          </button>
           {mode !== 'view' && (
             <>
-              <button type="button" className="ghost" onClick={props.onUndo} disabled={props.planLength === 0} aria-label="Undo last point">
-                Undo
-              </button>
               <button type="button" className="ghost" onClick={props.onClear} disabled={props.planLength === 0}>
                 Clear
               </button>
@@ -285,9 +311,15 @@ function ActionBar(props: {
               </button>
             </>
           )}
-          <button type="button" className="secondary" onClick={props.onEndPhase}>
-            {game.turn.phase === 'end' ? 'End turn' : 'Next phase'}
-          </button>
+          {game.turn.phase === 'transfer' || game.turn.phase === 'end' ? (
+            <button type="button" onClick={props.onEndTurn}>
+              End turn
+            </button>
+          ) : (
+            <button type="button" className="secondary" onClick={props.onEndPhase}>
+              Next phase
+            </button>
+          )}
         </div>
       )}
     </div>

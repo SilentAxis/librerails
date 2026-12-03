@@ -44,6 +44,11 @@ Each turn has ordered phases:
 4. **Deliver & redraw.** When a drop-off matches a demand card, collect the
    payout, discard that card, and draw a replacement.
 
+**Undo.** During your turn you may take back your actions one at a time,
+moving back across phases if needed (for example, to undo a move and load
+first). A delivery is final: it has drawn a new card. Undo never reaches into
+an earlier turn.
+
 ## Economy
 
 - **Building** costs money (terrain + surcharges).

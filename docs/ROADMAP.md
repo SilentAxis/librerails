@@ -39,8 +39,11 @@ with tests.
 - ✅ Phones and tablets: touch-first input, bottom-sheet panel under 900px,
   44px tap targets, safe areas.
 - ✅ Online multiplayer end-to-end.
-- Still to do: turn timer (needs server support), undo of *built* track
-  (needs an engine rule), animations, keyboard-only board navigation.
+- ✅ Undo within your turn: builds, moves, loads and phase changes, one at a
+  time (deliveries are final); End turn on the last step.
+- ✅ Map lines: coastlines, lake shores, rivers and borders (drawing only).
+- Still to do: turn timer (needs server support), animations, keyboard-only
+  board navigation.
 
 ## M5 — Map importer (interoperability) 🚧
 - ✅ Format notes for legacy `.ebm` maps, structure only:

@@ -8,7 +8,7 @@
  */
 
 import { BOT_TURN_ACTION_LIMIT, chooseBotAction } from '@librerails/core';
-import type { Action, Board } from '@librerails/core';
+import type { Action, Board, GameState } from '@librerails/core';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
 import { newRoomId, Room } from './room.js';
@@ -132,6 +132,8 @@ export class Hub {
         return this.startGame(st, msg.roomId, msg.seed);
       case 'Intent':
         return this.intent(st, msg.roomId, msg.action);
+      case 'Undo':
+        return this.undo(st, msg.roomId, msg.seat);
       case 'Chat': {
         const room = this.member(st, msg.roomId);
         if (typeof room === 'string') return room;
@@ -196,7 +198,7 @@ export class Hub {
 
     conn.send({ type: 'Joined', roomId: room.id, seat: seatId, token });
     this.broadcastRoom(room);
-    if (room.game) conn.send({ type: 'StateSync', roomId: room.id, state: room.game });
+    if (room.game) conn.send(this.stateSync(room, room.game));
   }
 
   private leaveSeat(conn: Conn, st: ConnState, roomId: string, seatId: string): string | void {
@@ -265,7 +267,7 @@ export class Hub {
     if (!started.ok) return started.error;
     this.persist(room);
     this.broadcastRoom(room);
-    this.broadcast(room.id, { type: 'StateSync', roomId: room.id, state: started.value });
+    this.broadcast(room.id, this.stateSync(room, started.value));
     this.scheduleBot(room);
   }
 
@@ -289,7 +291,21 @@ export class Hub {
     if (!applied.ok) return applied.error;
     this.persist(room);
     if (room.status !== wasStatus) this.broadcastRoom(room);
-    this.broadcast(room.id, { type: 'StateSync', roomId: room.id, state: applied.value });
+    this.broadcast(room.id, this.stateSync(room, applied.value));
+  }
+
+  private stateSync(room: Room, state: GameState): ServerMessage {
+    return { type: 'StateSync', roomId: room.id, state, canUndo: room.canUndo };
+  }
+
+  private undo(st: ConnState, roomId: string, seat: string): string | void {
+    const room = this.member(st, roomId);
+    if (typeof room === 'string') return room;
+    if (!st.seats.has(seat)) return 'you do not hold that seat';
+    const undone = room.undo(seat);
+    if (!undone.ok) return undone.error;
+    this.persist(room);
+    this.broadcast(room.id, this.stateSync(room, undone.value));
   }
 
   /* ---------------------------------------------------------------- */

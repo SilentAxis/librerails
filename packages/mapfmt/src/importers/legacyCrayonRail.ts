@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import type { CitySize, Terrain } from '@librerails/core';
+import type { CitySize, MapFeatureKind, Terrain } from '@librerails/core';
 import { IMPORTED_LICENSE, ImportError, registerImporter, type ImportResult } from '../importer.js';
-import { LRMAP_FORMAT, LRMAP_VERSION, type LrCity, type LrMilepost } from '../lrmap.js';
+import { LRMAP_FORMAT, LRMAP_VERSION, type LrCity, type LrFeature, type LrMilepost } from '../lrmap.js';
 
 /**
  * Clean-room importer for legacy crayon-rail `.ebm` map files that a user
@@ -73,6 +73,9 @@ const WATER_CODES: ReadonlySet<string> = new Set(['H']);
  * shore (L) and border (Y). Rivers (R) and barriers (B) run through land.
  */
 const DIVIDER_CODES = /[OLY]/;
+
+/** Drawing-point letters → the line they belong to. A point may carry several. */
+const FEATURE_OF: Readonly<Record<string, MapFeatureKind>> = { O: 'coast', L: 'lake', R: 'river', Y: 'border' };
 
 const CITY_SIZE: Readonly<Record<string, CitySize>> = { '0': 'small', '1': 'medium', '2': 'major' };
 
@@ -155,6 +158,7 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
   // from water.
   const listed = new Map<string, { x: number; y: number; code: string; cityName: string }>();
   const dividers: GridPoint[] = [];
+  const drawn = new Map<MapFeatureKind, GridPoint[]>();
   let maxX = 0;
   let maxY = 0;
   for (const line of dots) {
@@ -170,6 +174,10 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
     if (!pos.milepost) {
       finegrid++;
       if (DIVIDER_CODES.test(code)) dividers.push(pos);
+      for (const ch of new Set(code)) {
+        const kind = FEATURE_OF[ch];
+        if (kind) drawn.set(kind, [...(drawn.get(kind) ?? []), pos]);
+      }
       continue;
     }
     if (!toAxial(pos)) {
@@ -241,8 +249,17 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
   }
   if (added > 0) warnings.push(`${added} unlisted grid point(s) on land added as plain mileposts`);
   if (water > 0) warnings.push(`${water} grid point(s) marked as water left out`);
+  const features: LrFeature[] = [];
+  for (const kind of ['coast', 'lake', 'river', 'border'] as const) {
+    for (const line of traceLines(drawn.get(kind) ?? [])) {
+      features.push({ kind, path: line.flatMap((p) => toAxialFraction(p)) });
+    }
+  }
   if (finegrid > 0) {
-    warnings.push(`${finegrid} river/lake/coastline drawing point(s) used only to find the land: water crossings are not supported yet`);
+    warnings.push(
+      `${finegrid} river/lake/coastline/border drawing point(s) drawn as ${features.length} line(s); ` +
+        'they do not affect the rules yet (no water crossings)',
+    );
   }
   if (badPositions > 0) warnings.push(`${badPositions} grid point(s) with unreadable positions skipped`);
   if (duplicates > 0) warnings.push(`${duplicates} duplicate milepost(s) skipped`);
@@ -262,9 +279,98 @@ export function convertLegacyMap(bytes: Uint8Array): ImportResult {
       attribution: 'Imported from a user-supplied file. Not for redistribution.',
       layout: 'flat',
       mileposts: [...mileposts.values()],
+      ...(features.length > 0 ? { features } : {}),
     },
     warnings,
   };
+}
+
+/** A fine-grid point in fractional axial units (same transform as mileposts). */
+function toAxialFraction(p: { x: number; y: number }): [number, number] {
+  const q = (p.x - 2) / 4;
+  const r = (p.y - 2 * q - 2) / 4;
+  const round = (n: number): number => Math.round(n * 1000) / 1000;
+  return [round(q), round(r)];
+}
+
+/**
+ * Join drawing points into lines. The file stores them unordered, a unit or
+ * two apart, so connect each set with a minimum spanning tree over nearby
+ * pairs (no stray triangles or zigzags), then split the tree into simple
+ * lines at its ends and forks. Distances use the drawn proportions: a file x
+ * unit is 1.5/√3 as wide as a y unit is tall.
+ */
+function traceLines(points: readonly GridPoint[]): GridPoint[][] {
+  const pts = [...new Map(points.map((p) => [`${p.x},${p.y}`, p])).values()];
+  if (pts.length < 2) return [];
+  const MAX_GAP = 3; // file units: the drawn lines leave gaps of up to two
+  const cells = new Map<string, number[]>();
+  pts.forEach((p, i) => {
+    const k = `${Math.floor(p.x / MAX_GAP)},${Math.floor(p.y / MAX_GAP)}`;
+    cells.set(k, [...(cells.get(k) ?? []), i]);
+  });
+  const sx = 1.5;
+  const sy = Math.sqrt(3);
+  const edges: [number, number, number][] = [];
+  pts.forEach((p, i) => {
+    const cx = Math.floor(p.x / MAX_GAP);
+    const cy = Math.floor(p.y / MAX_GAP);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const j of cells.get(`${cx + dx},${cy + dy}`) ?? []) {
+          if (j <= i) continue;
+          const o = pts[j]!;
+          if (Math.abs(o.x - p.x) > MAX_GAP || Math.abs(o.y - p.y) > MAX_GAP) continue;
+          edges.push([Math.hypot((o.x - p.x) * sx, (o.y - p.y) * sy), i, j]);
+        }
+      }
+  });
+  edges.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+
+  // Kruskal.
+  const parent = pts.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]!]!;
+      i = parent[i]!;
+    }
+    return i;
+  };
+  const adj: number[][] = pts.map(() => []);
+  for (const [, i, j] of edges) {
+    const a = find(i);
+    const b = find(j);
+    if (a === b) continue;
+    parent[a] = b;
+    adj[i]!.push(j);
+    adj[j]!.push(i);
+  }
+
+  // Walk the tree: each line runs between two points that are not plain links.
+  const used = new Set<string>();
+  const key = (i: number, j: number): string => (i < j ? `${i}-${j}` : `${j}-${i}`);
+  const lines: GridPoint[][] = [];
+  const walk = (from: number, next: number): void => {
+    const line = [from];
+    let prev = from;
+    let cur = next;
+    used.add(key(prev, cur));
+    for (;;) {
+      line.push(cur);
+      if (adj[cur]!.length !== 2) break;
+      const n = adj[cur]![0] === prev ? adj[cur]![1]! : adj[cur]![0]!;
+      if (used.has(key(cur, n))) break;
+      used.add(key(cur, n));
+      prev = cur;
+      cur = n;
+    }
+    lines.push(line.map((i) => pts[i]!));
+  };
+  pts.forEach((_, i) => {
+    if (adj[i]!.length === 2) return;
+    for (const n of adj[i]!) if (!used.has(key(i, n))) walk(i, n);
+  });
+  return lines;
 }
 
 /**

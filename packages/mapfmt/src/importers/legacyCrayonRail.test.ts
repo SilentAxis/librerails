@@ -100,7 +100,7 @@ describe('convertLegacyMap', () => {
     const all = warnings.join('\n');
     expect(all).toMatch(/terrain code "Q"/);
     expect(at(3, -1)?.terrain).toBe('plain');
-    expect(all).toMatch(/2 river\/lake\/coastline drawing point/);
+    expect(all).toMatch(/2 river\/lake\/coastline\/border drawing point/);
     expect(all).toMatch(/2 unlisted grid point\(s\) on land added/);
     expect(all).toMatch(/1 grid point\(s\) marked as water/);
     expect(all).toMatch(/1 grid point\(s\) with unreadable positions/);
@@ -138,6 +138,26 @@ describe('land and water', () => {
     // West of the coast: x = 2 and 6 → q = 0 and 1. East (q = 2, 3) is sea.
     expect(keys).toEqual(['0,0', '0,1', '1,-1', '1,0']);
     expect(map.mileposts.every((m) => m.q <= 1)).toBe(true);
+  });
+
+  it('keeps the coastline as a line to draw, in axial units, through .lrmap', () => {
+    const { map } = convertLegacyMap(bytes(file));
+    expect(map.features).toHaveLength(1);
+    const coastline = map.features![0]!;
+    expect(coastline.kind).toBe('coast');
+    // Eight points down x = 8 (q = 1.5), one end to the other.
+    expect(coastline.path).toHaveLength(16);
+    const qs = coastline.path.filter((_, i) => i % 2 === 0);
+    expect(new Set(qs)).toEqual(new Set([1.5]));
+    const board = parseLrMap(map);
+    expect(board.features).toEqual(map.features);
+    expect(parseLrMap(serializeBoard(board))).toEqual(board);
+  });
+
+  it('rejects malformed features', () => {
+    const { map } = convertLegacyMap(bytes(file));
+    expect(() => parseLrMap({ ...map, features: [{ kind: 'lava', path: [0, 0, 1, 1] }] })).toThrow(/kind/);
+    expect(() => parseLrMap({ ...map, features: [{ kind: 'river', path: [0, 0, 1] }] })).toThrow(/path/);
   });
 });
 

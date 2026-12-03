@@ -100,8 +100,11 @@ The program's own statistics labels name river, lake edge, coastline, volcano,
 yellow/green border and barrier dots. Observed letters are `O R L Y B`, plus
 two-letter combinations where features meet. *Inferred* from where they lie:
 `O` coastline, `L` lake edge, `Y` border, `R` river, `B` barrier. LibreRails
-has no edge features yet, so the importer uses `O`, `L` and `Y` only to find
-the land (above) and skips the rest (and says so).
+has no edge features yet. The importer uses `O`, `L` and `Y` to find the land
+(above), and draws `O`, `L`, `R` and `Y` as map lines (`features` in
+`.lrmap`). It joins each kind's points into lines with a minimum spanning tree
+over points at most three units apart, because the file stores them
+unordered. Barrier (`B`) points are skipped.
 
 ### `REGION`
 

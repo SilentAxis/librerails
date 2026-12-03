@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import type { Board, BoardLayout, CitySize, Milepost, Terrain } from '@librerails/core';
+import type { Board, BoardLayout, CitySize, MapFeature, MapFeatureKind, Milepost, Terrain } from '@librerails/core';
 
 /**
  * The native LibreRails map format: a small, documented JSON document. Content
@@ -35,7 +35,17 @@ export interface LrMapFile {
   /** Hex orientation for drawing; defaults to `pointy`. */
   readonly layout?: BoardLayout;
   readonly mileposts: readonly LrMilepost[];
+  /** Coastlines, lake shores, rivers and borders to draw (no rules yet). */
+  readonly features?: readonly LrFeature[];
 }
+
+export interface LrFeature {
+  readonly kind: MapFeatureKind;
+  /** Flat `q0, r0, q1, r1, …`, axial units, at least two points. */
+  readonly path: readonly number[];
+}
+
+const FEATURE_KINDS: readonly MapFeatureKind[] = ['coast', 'lake', 'river', 'border'];
 
 const TERRAINS: readonly Terrain[] = ['plain', 'forest', 'hill', 'mountain', 'alpine', 'water'];
 const CITY_SIZES: readonly CitySize[] = ['small', 'medium', 'major'];
@@ -89,7 +99,32 @@ export function parseLrMap(json: unknown): Board {
   const layout = root['layout'];
   if (layout !== undefined && layout !== 'pointy' && layout !== 'flat') fail('"layout" must be "pointy" or "flat"');
 
-  return { id: root['id'], name: root['name'], mileposts, ...(layout === 'flat' ? { layout } : {}) };
+  let features: MapFeature[] | undefined;
+  if (root['features'] !== undefined) {
+    if (!Array.isArray(root['features'])) fail('"features" must be an array');
+    features = (root['features'] as unknown[]).map((raw, i) => {
+      const f = asRecord(raw, `features[${i}]`);
+      if (!FEATURE_KINDS.includes(f['kind'] as MapFeatureKind)) fail(`features[${i}] has invalid kind`);
+      const path = f['path'];
+      if (
+        !Array.isArray(path) ||
+        path.length < 4 ||
+        path.length % 2 !== 0 ||
+        !path.every((n) => typeof n === 'number' && Number.isFinite(n))
+      ) {
+        fail(`features[${i}].path must be an even list of at least 4 numbers`);
+      }
+      return { kind: f['kind'] as MapFeatureKind, path: path as number[] };
+    });
+  }
+
+  return {
+    id: root['id'],
+    name: root['name'],
+    mileposts,
+    ...(layout === 'flat' ? { layout } : {}),
+    ...(features && features.length > 0 ? { features } : {}),
+  };
 }
 
 /** Serialize an engine Board back into a .lrmap document. */
@@ -113,5 +148,8 @@ export function serializeBoard(
         ? { city: { name: m.city.name, size: m.city.size, produces: m.city.produces, great: m.city.great } }
         : {}),
     })),
+    ...(board.features && board.features.length > 0
+      ? { features: board.features.map((f) => ({ kind: f.kind, path: f.path })) }
+      : {}),
   };
 }

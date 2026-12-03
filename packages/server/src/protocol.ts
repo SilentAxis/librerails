@@ -44,6 +44,8 @@ export type ClientMessage =
   | { readonly type: 'QuitGame'; readonly roomId: string }
   /** Start the game. Only the host seat's holder may do this. */
   | { readonly type: 'StartGame'; readonly roomId: string; readonly seed?: number }
+  /** Take back the last action of your turn (not deliveries). */
+  | { readonly type: 'Undo'; readonly roomId: string; readonly seat: string }
   /** A game action. `action.player` must be a seat this connection holds. */
   | { readonly type: 'Intent'; readonly roomId: string; readonly action: Action }
   | { readonly type: 'Chat'; readonly roomId: string; readonly seat: string; readonly text: string };
@@ -79,7 +81,13 @@ export type ServerMessage =
   /** Sent only to the connection that took or reclaimed the seat. Keep the token secret. */
   | { readonly type: 'Joined'; readonly roomId: string; readonly seat: string; readonly token: string }
   | { readonly type: 'RoomState'; readonly room: RoomView }
-  | { readonly type: 'StateSync'; readonly roomId: string; readonly state: GameState }
+  | {
+      readonly type: 'StateSync';
+      readonly roomId: string;
+      readonly state: GameState;
+      /** The player on turn can take back their last action. */
+      readonly canUndo: boolean;
+    }
   | { readonly type: 'Chat'; readonly roomId: string; readonly from: string; readonly text: string }
   | { readonly type: 'Error'; readonly error: string };
 
@@ -162,6 +170,11 @@ export function parseClientMessage(raw: string): Parsed {
     case 'QuitGame':
       if (!roomOk) return bad('roomId');
       return { ok: true, msg: { type: 'QuitGame', roomId: v.roomId as string } };
+
+    case 'Undo':
+      if (!roomOk) return bad('roomId');
+      if (!str(v.seat, LIMITS.idLength)) return bad('seat');
+      return { ok: true, msg: { type: 'Undo', roomId: v.roomId as string, seat: v.seat } };
 
     case 'StartGame':
       if (!roomOk) return bad('roomId');

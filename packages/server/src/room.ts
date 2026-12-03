@@ -40,6 +40,13 @@ export interface RoomSnapshot {
   readonly game: GameState | null;
   /** Every accepted action in order, for deterministic replay. */
   readonly log: readonly Action[];
+  /**
+   * The state at the last point the player on turn can undo back to (the
+   * start of their turn, or their last delivery), and their actions since.
+   * Missing in snapshots from before undo existed: nothing to undo then.
+   */
+  readonly undoBase?: GameState | null;
+  readonly undoLog?: readonly Action[];
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -242,7 +249,7 @@ export class Room {
       demandDeck: generateDemandDeck(board, { seed, size: deckSizeFor(board) }),
       seed,
     });
-    this.snap = { ...this.snap, status: 'playing', seed, game, log: [] };
+    this.snap = { ...this.snap, status: 'playing', seed, game, log: [], undoBase: game, undoLog: [] };
     return ok(game);
   }
 
@@ -265,12 +272,49 @@ export class Room {
     }
     if (!result.ok) return fail(result.error);
 
+    // A new turn starts a fresh undo history. So does a delivery: it draws a
+    // card the player has now seen, so it cannot be taken back.
+    // (Ending the end phase passes the turn, even back to the same player in a
+    // one-player game.)
+    const newTurn = action.type === 'END_PHASE' && game.turn.phase === 'end';
+    const fresh = newTurn || action.type === 'UNLOAD' || !this.snap.undoBase;
     this.snap = {
       ...this.snap,
       game: result.state,
       log: [...this.snap.log, action],
       status: result.state.winner ? 'finished' : 'playing',
+      undoBase: fresh ? result.state : this.snap.undoBase,
+      undoLog: fresh ? [] : [...(this.snap.undoLog ?? []), action],
     };
     return ok(result.state);
+  }
+
+  /** Can the player on turn take back their last action? */
+  get canUndo(): boolean {
+    return this.snap.status === 'playing' && !!this.snap.undoBase && (this.snap.undoLog?.length ?? 0) > 0;
+  }
+
+  /**
+   * Take back the last action of the turn, phase changes included, by
+   * replaying the turn without it. The caller checks the sender holds `seat`.
+   */
+  undo(seat: string): Result<GameState> {
+    const game = this.snap.game;
+    if (this.snap.status !== 'playing' || !game) return fail('the game is not in progress');
+    if (game.players[game.turn.player]?.id !== seat) return fail('it is not your turn');
+    const base = this.snap.undoBase;
+    const actions = this.snap.undoLog ?? [];
+    if (!base || actions.length === 0) {
+      return fail('nothing to undo: your turn has just started, or your last action was a delivery');
+    }
+    const keep = actions.slice(0, -1);
+    let state = base;
+    for (const a of keep) {
+      const r = reduce(state, a);
+      if (!r.ok) return fail(`cannot replay the turn: ${r.error}`);
+      state = r.state;
+    }
+    this.snap = { ...this.snap, game: state, log: this.snap.log.slice(0, -1), undoLog: keep };
+    return ok(state);
   }
 }

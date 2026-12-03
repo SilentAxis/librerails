@@ -24,6 +24,8 @@ export interface GameConnection {
   readonly roomId: string | null;
   readonly room: RoomView | null;
   readonly game: GameState | null;
+  /** The player on turn can take back their last action. */
+  readonly canUndo: boolean;
   /** Seats this browser holds in the current room. */
   readonly seats: readonly string[];
   readonly error: string | null;
@@ -38,6 +40,8 @@ export interface GameConnection {
   /** Give this device's seats to the computer and leave the game for good. */
   quitGame(): void;
   intent(action: Action): void;
+  /** Take back the last action of `seat`'s turn. */
+  undo(seat: string): void;
   say(seat: string, text: string): void;
   leaveRoom(): void;
   clearError(): void;
@@ -87,6 +91,7 @@ export function useGameConnection(): GameConnection {
   const [roomId, setRoomId] = useState<string | null>(roomFromUrl);
   const [room, setRoom] = useState<RoomView | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
   const [seats, setSeats] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatLine[]>([]);
@@ -189,6 +194,7 @@ export function useGameConnection(): GameConnection {
           case 'StateSync':
             if (msg.roomId === roomRef.current) {
               setGame(msg.state);
+              setCanUndo(!!msg.canUndo);
               setError(null);
             }
             break;
@@ -246,6 +252,7 @@ export function useGameConnection(): GameConnection {
       roomId,
       room,
       game,
+      canUndo,
       seats,
       error,
       chat,
@@ -291,6 +298,9 @@ export function useGameConnection(): GameConnection {
       intent(action) {
         if (roomRef.current) send({ type: 'Intent', roomId: roomRef.current, action });
       },
+      undo(seat) {
+        if (roomRef.current) send({ type: 'Undo', roomId: roomRef.current, seat });
+      },
       say(seat, text) {
         if (roomRef.current) send({ type: 'Chat', roomId: roomRef.current, seat, text });
       },
@@ -301,6 +311,6 @@ export function useGameConnection(): GameConnection {
         setError(null);
       },
     }),
-    [status, roomId, room, game, seats, error, chat, send, enterRoom],
+    [status, roomId, room, game, canUndo, seats, error, chat, send, enterRoom],
   );
 }
