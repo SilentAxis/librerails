@@ -70,7 +70,8 @@ function playOut(start: GameState, maxTurns: number) {
   return { state: s, turns, deliveries, longestTurn };
 }
 
-describe('chooseBotAction', () => {
+// These play whole games, which takes a few seconds on a slow CI runner.
+describe('chooseBotAction', { timeout: 60_000 }, () => {
   it('only ever chooses legal actions, and finishes each turn well within the limit', () => {
     for (const seed of [1, 2, 3]) {
       const { longestTurn } = playOut(newGame(3, seed), 120);
