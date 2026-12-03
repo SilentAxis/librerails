@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { Game } from './Game';
+import { Game, GameMenu } from './Game';
 import { Home, RoomLobby } from './Lobby';
 import { useGameConnection } from './net';
 
@@ -24,6 +24,7 @@ export function App() {
           <span className={`dot ${conn.status === 'connected' ? 'connected' : conn.status === 'connecting' ? 'connecting' : 'disconnected'}`} />
           <span className="conn-label">{statusLabel}</span>
         </span>
+        {conn.game && <GameMenu conn={conn} />}
       </header>
       {!conn.game && conn.error && (
         <div className="banner" role="alert" onClick={conn.clearError}>

@@ -21,8 +21,10 @@ export interface Seat {
   readonly id: string;
   readonly name: string;
   readonly color: string;
-  /** sha256 of the seat token; the token itself is never stored. */
+  /** sha256 of the seat token; the token itself is never stored. Empty for computer seats. */
   readonly tokenHash: string;
+  /** Played by the computer: added as a bot, or handed over by a player who quit. */
+  readonly bot?: boolean;
 }
 
 /** Everything needed to restore a room after a restart. */
@@ -48,6 +50,7 @@ export const hashToken = (token: string): string =>
   createHash('sha256').update(token).digest('hex');
 
 function tokenMatches(token: string, hash: string): boolean {
+  if (!hash) return false;
   const a = Buffer.from(hashToken(token), 'hex');
   const b = Buffer.from(hash, 'hex');
   return a.length === b.length && timingSafeEqual(a, b);
@@ -105,9 +108,9 @@ export class Room {
   get seats(): readonly Seat[] {
     return this.snap.seats;
   }
-  /** The first seat is the host. */
+  /** The first seat a person holds is the host. */
   get host(): string | null {
-    return this.snap.seats[0]?.id ?? null;
+    return this.snap.seats.find((s) => !s.bot)?.id ?? null;
   }
 
   snapshot(): RoomSnapshot {
@@ -124,14 +127,32 @@ export class Room {
         id: s.id,
         name: s.name,
         color: s.color,
-        connected: connected.has(s.id),
+        bot: !!s.bot,
+        // Computer seats are always there.
+        connected: !!s.bot || connected.has(s.id),
       })),
       maxSeats: MAX_SEATS,
     };
   }
 
-  /** Take a new seat. Returns the seat and its secret token. */
-  addSeat(name: string, color?: string): Result<{ seat: Seat; token: string }> {
+  /** Seats played by people (not the computer). */
+  get humanSeats(): readonly Seat[] {
+    return this.snap.seats.filter((s) => !s.bot);
+  }
+
+  isBot(seatId: string): boolean {
+    return !!this.snap.seats.find((s) => s.id === seatId)?.bot;
+  }
+
+  /** The computer seat whose turn it is, if the game is on and it is one. */
+  botOnTurn(): string | null {
+    const game = this.snap.game;
+    if (this.snap.status !== 'playing' || !game || game.winner) return null;
+    const id = game.players[game.turn.player]?.id;
+    return id && this.isBot(id) ? id : null;
+  }
+
+  private checkSeatFree(name: string): Result<string> {
     if (this.snap.status !== 'lobby') return fail('the game has already started');
     if (this.snap.seats.length >= MAX_SEATS) return fail('the room is full');
     const trimmed = name.trim();
@@ -139,21 +160,53 @@ export class Room {
     if (this.snap.seats.some((s) => s.name.toLowerCase() === trimmed.toLowerCase())) {
       return fail('that name is taken in this room');
     }
-    const used = new Set(this.snap.seats.map((s) => s.color.toLowerCase()));
-    const chosen =
-      color && !used.has(color.toLowerCase())
-        ? color
-        : (PALETTE.find((c) => !used.has(c)) ?? PALETTE[0]!);
+    return ok(trimmed);
+  }
 
+  private pickColor(color?: string): string {
+    const used = new Set(this.snap.seats.map((s) => s.color.toLowerCase()));
+    return color && !used.has(color.toLowerCase())
+      ? color
+      : (PALETTE.find((c) => !used.has(c)) ?? PALETTE[0]!);
+  }
+
+  private pushSeat(seat: Omit<Seat, 'id'>): Seat {
+    const full: Seat = { id: `p${this.snap.nextSeat}`, ...seat };
+    this.snap = { ...this.snap, seats: [...this.snap.seats, full], nextSeat: this.snap.nextSeat + 1 };
+    return full;
+  }
+
+  /** Take a new seat. Returns the seat and its secret token. */
+  addSeat(name: string, color?: string): Result<{ seat: Seat; token: string }> {
+    const checked = this.checkSeatFree(name);
+    if (!checked.ok) return fail(checked.error);
     const token = randomBytes(24).toString('base64url');
-    const seat: Seat = {
-      id: `p${this.snap.nextSeat}`,
-      name: trimmed,
-      color: chosen,
-      tokenHash: hashToken(token),
-    };
-    this.snap = { ...this.snap, seats: [...this.snap.seats, seat], nextSeat: this.snap.nextSeat + 1 };
+    const seat = this.pushSeat({ name: checked.value, color: this.pickColor(color), tokenHash: hashToken(token) });
     return ok({ seat, token });
+  }
+
+  /** Add a computer player. */
+  addBot(): Result<Seat> {
+    let n = 1;
+    const taken = new Set(this.snap.seats.map((s) => s.name.toLowerCase()));
+    while (taken.has(`computer ${n}`)) n++;
+    const checked = this.checkSeatFree(`Computer ${n}`);
+    if (!checked.ok) return fail(checked.error);
+    return ok(this.pushSeat({ name: checked.value, color: this.pickColor(), tokenHash: '', bot: true }));
+  }
+
+  /**
+   * Players quitting a game in progress: the computer takes over their seats
+   * so everyone else can play on, and their tokens stop working. When no
+   * person is left the game ends.
+   */
+  handToComputer(seatIds: ReadonlySet<string>): Result<void> {
+    if (this.snap.status === 'lobby') return fail('the game has not started');
+    if (![...seatIds].every((id) => this.snap.seats.some((s) => s.id === id))) return fail('no such seat');
+    const seats = this.snap.seats.map((s) => (seatIds.has(s.id) ? { ...s, bot: true, tokenHash: '' } : s));
+    const anyone = seats.some((s) => !s.bot);
+    this.snap = { ...this.snap, seats, status: anyone ? this.snap.status : 'finished' };
+    return ok(undefined);
   }
 
   /** Find the seat a reconnect token belongs to. */
@@ -171,6 +224,7 @@ export class Room {
   start(board: Board, seed: number): Result<GameState> {
     if (this.snap.status !== 'lobby') return fail('the game has already started');
     if (this.snap.seats.length < 1) return fail('a game needs at least one seat');
+    if (this.humanSeats.length < 1) return fail('a game needs at least one person playing');
     if (board.id !== this.snap.mapId) return fail('board does not match the room map');
 
     const game = createGame({

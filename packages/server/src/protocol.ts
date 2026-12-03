@@ -33,6 +33,15 @@ export type ClientMessage =
     }
   /** Give up a seat. Only allowed while the room is still in the lobby. */
   | { readonly type: 'LeaveSeat'; readonly roomId: string; readonly seat: string }
+  /** Host only, in the lobby: add a computer player. */
+  | { readonly type: 'AddBot'; readonly roomId: string }
+  /** Host only, in the lobby: remove a computer player. */
+  | { readonly type: 'RemoveBot'; readonly roomId: string; readonly seat: string }
+  /**
+   * Quit a game in progress for good: the computer takes over every seat this
+   * connection holds, and their tokens stop working.
+   */
+  | { readonly type: 'QuitGame'; readonly roomId: string }
   /** Start the game. Only the host seat's holder may do this. */
   | { readonly type: 'StartGame'; readonly roomId: string; readonly seed?: number }
   /** A game action. `action.player` must be a seat this connection holds. */
@@ -50,6 +59,8 @@ export interface SeatView {
   readonly name: string;
   readonly color: string;
   readonly connected: boolean;
+  /** Played by the computer. */
+  readonly bot: boolean;
 }
 
 /** Public view of a room. Never contains seat tokens. */
@@ -138,6 +149,19 @@ export function parseClientMessage(raw: string): Parsed {
       if (!roomOk) return bad('roomId');
       if (!str(v.seat, LIMITS.idLength)) return bad('seat');
       return { ok: true, msg: { type: 'LeaveSeat', roomId: v.roomId as string, seat: v.seat } };
+
+    case 'AddBot':
+      if (!roomOk) return bad('roomId');
+      return { ok: true, msg: { type: 'AddBot', roomId: v.roomId as string } };
+
+    case 'RemoveBot':
+      if (!roomOk) return bad('roomId');
+      if (!str(v.seat, LIMITS.idLength)) return bad('seat');
+      return { ok: true, msg: { type: 'RemoveBot', roomId: v.roomId as string, seat: v.seat } };
+
+    case 'QuitGame':
+      if (!roomOk) return bad('roomId');
+      return { ok: true, msg: { type: 'QuitGame', roomId: v.roomId as string } };
 
     case 'StartGame':
       if (!roomOk) return bad('roomId');

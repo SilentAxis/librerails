@@ -31,7 +31,12 @@ export interface GameConnection {
   createRoom(mapId: string, firstName: string): void;
   joinRoom(roomId: string, name: string): void;
   leaveSeat(seat: string): void;
+  /** Host, in the lobby. */
+  addBot(): void;
+  removeBot(seat: string): void;
   startGame(): void;
+  /** Give this device's seats to the computer and leave the game for good. */
+  quitGame(): void;
   intent(action: Action): void;
   say(seat: string, text: string): void;
   leaveRoom(): void;
@@ -249,7 +254,15 @@ export function useGameConnection(): GameConnection {
         send({ type: 'CreateRoom', mapId });
       },
       joinRoom(id, name) {
-        if (id !== roomRef.current) enterRoom(id);
+        const entering = id !== roomRef.current;
+        if (entering) enterRoom(id);
+        // Coming back to a room this browser already has seats in: reclaim
+        // them instead of asking for a new one.
+        const tokens = entering ? Object.values(loadTokens(id)) : [];
+        if (tokens.length > 0) {
+          for (const token of tokens) send({ type: 'JoinRoom', roomId: id, token });
+          return;
+        }
         send({ type: 'JoinRoom', roomId: id, name });
       },
       leaveSeat(seat) {
@@ -259,8 +272,21 @@ export function useGameConnection(): GameConnection {
         }
         setSeats((s) => s.filter((x) => x !== seat));
       },
+      addBot() {
+        if (roomRef.current) send({ type: 'AddBot', roomId: roomRef.current });
+      },
+      removeBot(seat) {
+        if (roomRef.current) send({ type: 'RemoveBot', roomId: roomRef.current, seat });
+      },
       startGame() {
         if (roomRef.current) send({ type: 'StartGame', roomId: roomRef.current });
+      },
+      quitGame() {
+        const id = roomRef.current;
+        if (!id) return;
+        send({ type: 'QuitGame', roomId: id });
+        dropTokens(id);
+        enterRoom(null);
       },
       intent(action) {
         if (roomRef.current) send({ type: 'Intent', roomId: roomRef.current, action });

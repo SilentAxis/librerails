@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadBuiltinBoard } from '@librerails/mapfmt';
 import { Hub, type Conn } from './hub.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
@@ -25,8 +25,8 @@ class FakeConn implements Conn {
   }
 }
 
-function setup(store = new MemorySnapshotStore()) {
-  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42 });
+function setup(store = new MemorySnapshotStore(), botDelayMs = 400) {
+  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42, botDelayMs });
   const conn = (): FakeConn => {
     const c = new FakeConn();
     hub.connect(c);
@@ -226,5 +226,100 @@ describe('Hub: play', () => {
     const st = c.last('StateSync')!.state;
     expect(st.turn.phase).toBe('move');
     expect(hub2.getRoom(s.roomId)!.snapshot().log).toHaveLength(1);
+  });
+});
+
+describe('Hub: computer players and quitting', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Ada (host) and a computer player, or Ada and Bob. */
+  function room(withBot: boolean) {
+    const s = setup(new MemorySnapshotStore(), 10);
+    const a = s.conn();
+    const roomId = s.createRoom(a);
+    const ja = s.join(a, roomId, 'Ada');
+    const b = s.conn();
+    let jb: ReturnType<typeof s.join> | undefined;
+    if (withBot) s.send(a, { type: 'AddBot', roomId });
+    else jb = s.join(b, roomId, 'Bob');
+    return { ...s, a, b, roomId, ja, jb };
+  }
+
+  it('lets only the host add and remove computer players, in the lobby', () => {
+    const { a, b, send, join, roomId } = room(true);
+    const view = a.last('RoomState')!.room;
+    expect(view.seats.map((x) => [x.name, x.bot, x.connected])).toEqual([
+      ['Ada', false, true],
+      ['Computer 1', true, true],
+    ]);
+    join(b, roomId, 'Bob');
+    send(b, { type: 'AddBot', roomId });
+    expect(b.last('Error')?.error).toMatch(/only the host/);
+    send(b, { type: 'RemoveBot', roomId, seat: 'p2' });
+    expect(b.last('Error')?.error).toMatch(/only the host/);
+    send(a, { type: 'RemoveBot', roomId, seat: 'p3' });
+    expect(a.last('Error')?.error).toMatch(/not a computer/);
+    send(a, { type: 'RemoveBot', roomId, seat: 'p2' });
+    expect(a.last('RoomState')!.room.seats.map((x) => x.name)).toEqual(['Ada', 'Bob']);
+  });
+
+  it('plays the computer seat’s turn and hands back to the person', () => {
+    const { a, send, roomId, hub } = room(true);
+    send(a, { type: 'StartGame', roomId, seed: 3 });
+    for (let i = 0; i < 4; i++) send(a, endPhase(roomId, 'p1'));
+    expect(hub.getRoom(roomId)!.game!.turn.player).toBe(1);
+
+    vi.runAllTimers();
+    const st = a.last('StateSync')!.state;
+    expect(st.turn).toMatchObject({ player: 0, phase: 'build' });
+    expect(st.track.some((t) => t.owner === 'p2')).toBe(true);
+    expect(a.last('Error')).toBeUndefined();
+  });
+
+  it('carries on with a computer turn after a restart', async () => {
+    const s = room(true);
+    s.send(s.a, { type: 'StartGame', roomId: s.roomId, seed: 3 });
+    for (let i = 0; i < 4; i++) s.send(s.a, endPhase(s.roomId, 'p1'));
+    s.hub.close();
+    await Promise.resolve();
+
+    const hub2 = new Hub({ store: s.store, loadBoard: loadBuiltinBoard, botDelayMs: 10 });
+    await hub2.init();
+    vi.runAllTimers();
+    expect(hub2.getRoom(s.roomId)!.game!.turn.player).toBe(0);
+  });
+
+  it('quitting hands the seat to the computer and voids its token', () => {
+    const { a, b, conn, send, roomId, jb, hub } = room(false);
+    send(a, { type: 'StartGame', roomId, seed: 3 });
+    send(b, { type: 'QuitGame', roomId });
+    const view = a.last('RoomState')!.room;
+    expect(view.seats.find((x) => x.id === 'p2')).toMatchObject({ name: 'Bob', bot: true });
+    expect(view.status).toBe('playing');
+
+    const b2 = conn();
+    send(b2, { type: 'JoinRoom', roomId, token: jb!.token });
+    expect(b2.last('Error')?.error).toBe('invalid seat token');
+
+    for (let i = 0; i < 4; i++) send(a, endPhase(roomId, 'p1'));
+    vi.runAllTimers();
+    expect(hub.getRoom(roomId)!.game!.turn.player).toBe(0);
+  });
+
+  it('ends the game when the last person quits, and refuses quitting from the lobby', () => {
+    const { a, send, roomId, hub } = room(true);
+    send(a, { type: 'QuitGame', roomId });
+    expect(a.last('Error')?.error).toMatch(/not started/);
+    send(a, { type: 'StartGame', roomId });
+    send(a, { type: 'QuitGame', roomId });
+    expect(hub.getRoom(roomId)!.status).toBe('finished');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a room with only computer players without a host, so it cannot start', () => {
+    const { a, send, roomId } = room(true);
+    send(a, { type: 'LeaveSeat', roomId, seat: 'p1' });
+    expect(a.last('RoomState')!.room.host).toBeNull();
   });
 });

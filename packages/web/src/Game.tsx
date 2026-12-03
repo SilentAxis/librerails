@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { asPlayerId, milepostAt, reduce, sameCoord } from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type PlanMode } from './Board';
@@ -17,6 +17,7 @@ const allowed = (game: GameState, action: Action): boolean => reduce(game, actio
 export function Game({ conn, game }: { conn: GameConnection; game: GameState }) {
   const index = useMemo(() => new BoardIndex(game.board), [game.board]);
   const active = game.players[game.turn.player]!;
+  const bots = useMemo(() => new Set(conn.room?.seats.filter((s) => s.bot).map((s) => s.id) ?? []), [conn.room]);
   const myTurn = conn.seats.includes(active.id);
   // Hot-seat: the controls follow whichever held seat is on turn.
   const me: PlayerId | null = myTurn ? active.id : (conn.seats[0] as PlayerId | undefined) ?? null;
@@ -123,6 +124,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         <ActionBar
           game={game}
           active={active}
+          activeIsBot={bots.has(active.id)}
           myTurn={myTurn}
           mode={mode}
           planLength={plan.length}
@@ -142,7 +144,12 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         )}
         {winner && (
           <div className="winner" role="status">
-            <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            <div className="winner-name">
+              <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            </div>
+            <button type="button" className="secondary" onClick={conn.leaveRoom}>
+              Back to menu
+            </button>
           </div>
         )}
       </div>
@@ -178,7 +185,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         <div className="panel-body">
           {tab === 'turn' && <TrainPanel conn={conn} game={game} me={mePlayer} myTurn={myTurn} />}
           {tab === 'contracts' && <Contracts game={game} me={mePlayer} />}
-          {tab === 'players' && <Players game={game} conn={conn} />}
+          {tab === 'players' && <Players game={game} conn={conn} bots={bots} />}
           {tab === 'chat' && <Chat conn={conn} game={game} me={me} />}
         </div>
       </aside>
@@ -191,6 +198,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 function ActionBar(props: {
   game: GameState;
   active: Player;
+  activeIsBot: boolean;
   myTurn: boolean;
   mode: PlanMode;
   planLength: number;
@@ -212,7 +220,7 @@ function ActionBar(props: {
   let status: string;
   let tone: 'ok' | 'bad' | '' = '';
   if (!myTurn) {
-    status = `Waiting for ${active.name}…`;
+    status = props.activeIsBot ? `${active.name} (computer) is playing…` : `Waiting for ${active.name}…`;
   } else if (mode === 'build') {
     if (trackPreview) {
       status = trackPreview.ok
@@ -418,7 +426,7 @@ function Contracts({ game, me }: { game: GameState; me: Player | null }) {
   );
 }
 
-function Players({ game, conn }: { game: GameState; conn: GameConnection }) {
+function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; bots: ReadonlySet<string> }) {
   const connected = new Map(conn.room?.seats.map((s) => [s.id, s.connected]) ?? []);
   return (
     <div className="stack">
@@ -427,8 +435,9 @@ function Players({ game, conn }: { game: GameState; conn: GameConnection }) {
           <div className="name">
             <span className="swatch" style={{ background: p.color }} />
             <span className="grow">{p.name}</span>
+            {bots.has(p.id) && <span className="badge bot">computer</span>}
             {conn.seats.includes(p.id) && <span className="badge mine">you</span>}
-            <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />
+            {!bots.has(p.id) && <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />}
           </div>
           <div className="stats">
             ${p.cash} · {game.ruleset.trainTiers[p.train.tier]?.name} · {p.hand.length} contracts
@@ -473,5 +482,81 @@ function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: P
         </form>
       )}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+/** The in-game menu: step away (keep your seat) or quit for good. */
+export function GameMenu({ conn }: { conn: GameConnection }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const held = conn.room?.seats.filter((s) => conn.seats.includes(s.id)) ?? [];
+  const over = conn.room?.status === 'finished' || !!conn.game?.winner;
+  const names = held.map((s) => s.name).join(', ');
+
+  const open = () => {
+    setConfirming(false);
+    ref.current?.showModal();
+  };
+  const close = () => ref.current?.close();
+
+  return (
+    <>
+      <button type="button" className="ghost menu-button" onClick={open} aria-haspopup="dialog">
+        Menu
+      </button>
+      <dialog ref={ref} className="menu" onClick={(e) => e.target === ref.current && close()}>
+        {!confirming ? (
+          <div className="stack">
+            <h3>Game menu</h3>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                close();
+                conn.leaveRoom();
+              }}
+            >
+              Back to menu
+            </button>
+            <p className="hint">
+              {over
+                ? 'The game is over.'
+                : `Your seat stays yours: come back any time with room code ${conn.roomId ?? ''} on this device.`}
+            </p>
+            {!over && held.length > 0 && (
+              <button type="button" className="danger" onClick={() => setConfirming(true)}>
+                Quit game
+              </button>
+            )}
+            <button type="button" className="ghost" onClick={close}>
+              Keep playing
+            </button>
+          </div>
+        ) : (
+          <div className="stack">
+            <h3>Quit this game?</h3>
+            <p>
+              The computer takes over {held.length === 1 ? 'your seat' : `the seats on this device (${names})`} so
+              everyone else can play on. You cannot come back to this game.
+            </p>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                close();
+                conn.quitGame();
+              }}
+            >
+              Quit game
+            </button>
+            <button type="button" className="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </dialog>
+    </>
   );
 }

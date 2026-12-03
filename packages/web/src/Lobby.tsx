@@ -175,12 +175,20 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
                 <span className="grow">
                   {s.name}
                   {s.id === room.host && <span className="badge">host</span>}
+                  {s.bot && <span className="badge bot">computer</span>}
                   {mine && <span className="badge mine">you</span>}
                 </span>
-                <span className={`dot ${s.connected ? 'connected' : 'disconnected'}`} title={s.connected ? 'online' : 'offline'} />
+                {!s.bot && (
+                  <span className={`dot ${s.connected ? 'connected' : 'disconnected'}`} title={s.connected ? 'online' : 'offline'} />
+                )}
                 {mine && (
                   <button type="button" className="ghost" onClick={() => conn.leaveSeat(s.id)}>
                     Leave
+                  </button>
+                )}
+                {s.bot && holdsHost && (
+                  <button type="button" className="ghost" onClick={() => conn.removeBot(s.id)} aria-label={`Remove ${s.name}`}>
+                    Remove
                   </button>
                 )}
               </li>
@@ -223,9 +231,14 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
             </button>
           </form>
         )}
+        {holdsHost && (
+          <button type="button" className="secondary" onClick={conn.addBot} disabled={full}>
+            Add computer player
+          </button>
+        )}
         <p className="hint">
           Friends can join from their own phone or computer with the invite link. Players added on this device take
-          turns here (hot-seat).
+          turns here (hot-seat). Computer players take their turns on the server.
         </p>
 
         <div className="actions">

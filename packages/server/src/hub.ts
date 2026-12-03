@@ -7,7 +7,8 @@
  * WebSockets: anything with a `send` method is a connection.
  */
 
-import type { Board } from '@librerails/core';
+import { BOT_TURN_ACTION_LIMIT, chooseBotAction } from '@librerails/core';
+import type { Action, Board } from '@librerails/core';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
 import { newRoomId, Room } from './room.js';
@@ -25,6 +26,8 @@ export interface HubOptions {
   readonly now?: () => Date;
   readonly maxRooms?: number;
   readonly log?: (msg: string, err?: unknown) => void;
+  /** Pause between computer moves, so people can follow them. Default 400 ms. */
+  readonly botDelayMs?: number;
 }
 
 interface ConnState {
@@ -37,6 +40,11 @@ export class Hub {
   /** roomId → seatId → the connection currently holding that seat. */
   private readonly holders = new Map<string, Map<string, Conn>>();
   private readonly conns = new Map<Conn, ConnState>();
+  /** Rooms with a computer move scheduled. */
+  private readonly botTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** roomId → actions the bot on turn has taken this turn (safety net). */
+  private readonly botTurnActions = new Map<string, { player: number; count: number }>();
+  private readonly botDelayMs: number;
 
   private readonly randomSeed: () => number;
   private readonly now: () => Date;
@@ -48,6 +56,13 @@ export class Hub {
     this.now = opts.now ?? (() => new Date());
     this.maxRooms = opts.maxRooms ?? 1000;
     this.log = opts.log ?? (() => {});
+    this.botDelayMs = opts.botDelayMs ?? 400;
+  }
+
+  /** Stop scheduled computer moves (shutdown, tests). */
+  close(): void {
+    for (const t of this.botTimers.values()) clearTimeout(t);
+    this.botTimers.clear();
   }
 
   /** Restore persisted rooms. Call once before accepting connections. */
@@ -61,6 +76,8 @@ export class Hub {
         this.log(`skipping snapshot ${String(snap?.id)}`, err);
       }
     }
+    // A restart mid-way through a computer turn: carry on with it.
+    for (const room of this.rooms.values()) this.scheduleBot(room);
     return this.rooms.size;
   }
 
@@ -105,6 +122,12 @@ export class Hub {
         return this.joinRoom(conn, st, msg);
       case 'LeaveSeat':
         return this.leaveSeat(conn, st, msg.roomId, msg.seat);
+      case 'AddBot':
+        return this.addBot(st, msg.roomId);
+      case 'RemoveBot':
+        return this.removeBot(st, msg.roomId, msg.seat);
+      case 'QuitGame':
+        return this.quitGame(conn, st, msg.roomId);
       case 'StartGame':
         return this.startGame(st, msg.roomId, msg.seed);
       case 'Intent':
@@ -189,6 +212,45 @@ export class Hub {
     this.broadcastRoom(room, conn);
   }
 
+  private hostRoom(st: ConnState, roomId: string): Room | string {
+    const room = this.member(st, roomId);
+    if (typeof room === 'string') return room;
+    if (!room.host || !st.seats.has(room.host)) return 'only the host can do that';
+    return room;
+  }
+
+  private addBot(st: ConnState, roomId: string): string | void {
+    const room = this.hostRoom(st, roomId);
+    if (typeof room === 'string') return room;
+    const added = room.addBot();
+    if (!added.ok) return added.error;
+    this.persist(room);
+    this.broadcastRoom(room);
+  }
+
+  private removeBot(st: ConnState, roomId: string, seatId: string): string | void {
+    const room = this.hostRoom(st, roomId);
+    if (typeof room === 'string') return room;
+    if (!room.isBot(seatId)) return 'that seat is not a computer player';
+    const removed = room.removeSeat(seatId);
+    if (!removed.ok) return removed.error;
+    this.persist(room);
+    this.broadcastRoom(room);
+  }
+
+  private quitGame(conn: Conn, st: ConnState, roomId: string): string | void {
+    const room = this.member(st, roomId);
+    if (typeof room === 'string') return room;
+    if (room.status === 'lobby') return 'the game has not started: leave your seat instead';
+    const quitting = new Set(st.seats);
+    const handed = room.handToComputer(quitting);
+    if (!handed.ok) return handed.error;
+    this.release(conn, st);
+    this.persist(room);
+    this.broadcastRoom(room);
+    this.scheduleBot(room);
+  }
+
   private startGame(st: ConnState, roomId: string, seed?: number): string | void {
     const room = this.member(st, roomId);
     if (typeof room === 'string') return room;
@@ -204,6 +266,7 @@ export class Hub {
     this.persist(room);
     this.broadcastRoom(room);
     this.broadcast(room.id, { type: 'StateSync', roomId: room.id, state: started.value });
+    this.scheduleBot(room);
   }
 
   private intent(
@@ -215,12 +278,63 @@ export class Hub {
     if (typeof room === 'string') return room;
     // Authority: a client may only act for seats it holds.
     if (!st.seats.has(action.player)) return 'you do not hold that seat';
+    const error = this.applyAndShare(room, action);
+    if (error) return error;
+    this.scheduleBot(room);
+  }
+
+  private applyAndShare(room: Room, action: Action): string | void {
     const wasStatus = room.status;
     const applied = room.apply(action);
     if (!applied.ok) return applied.error;
     this.persist(room);
     if (room.status !== wasStatus) this.broadcastRoom(room);
     this.broadcast(room.id, { type: 'StateSync', roomId: room.id, state: applied.value });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Computer players                                                 */
+  /* ---------------------------------------------------------------- */
+
+  /** If a computer seat is on turn, play its next move after a short pause. */
+  private scheduleBot(room: Room): void {
+    if (this.botTimers.has(room.id) || !room.botOnTurn()) return;
+    const timer = setTimeout(() => {
+      this.botTimers.delete(room.id);
+      this.botStep(room);
+    }, this.botDelayMs);
+    timer.unref?.();
+    this.botTimers.set(room.id, timer);
+  }
+
+  private botStep(room: Room): void {
+    if (this.rooms.get(room.id) !== room) return;
+    const seat = room.botOnTurn();
+    const game = room.game;
+    if (!seat || !game) return;
+
+    // Count actions per turn; past the limit, end the phase whatever the bot thinks.
+    const counter = this.botTurnActions.get(room.id);
+    const count = counter?.player === game.turn.player ? counter.count : 0;
+
+    let action: Action | null;
+    try {
+      action = count >= BOT_TURN_ACTION_LIMIT ? null : chooseBotAction(game);
+    } catch (err) {
+      this.log(`computer player failed in room ${room.id}`, err);
+      action = null;
+    }
+    const end: Action = { type: 'END_PHASE', player: seat as Action['player'] };
+    let error = this.applyAndShare(room, action ?? end);
+    if (error && action) error = this.applyAndShare(room, end);
+    if (error) {
+      this.log(`computer player stuck in room ${room.id}: ${error}`);
+      return;
+    }
+
+    const player = room.game?.turn.player ?? -1;
+    this.botTurnActions.set(room.id, { player, count: player === game.turn.player ? count + 1 : 0 });
+    this.scheduleBot(room);
   }
 
   /* ---------------------------------------------------------------- */
