@@ -35,8 +35,9 @@ function setup(store = new MemorySnapshotStore(), botDelayMs = 400) {
   };
   const send = (c: FakeConn, msg: ClientMessage | Record<string, unknown>): void =>
     hub.handle(c, JSON.stringify(msg));
-  const createRoom = (c: FakeConn): string => {
-    send(c, { type: 'CreateRoom', mapId: 'demo-loop' });
+  // Most tests here were written against the house rules (build, move, transfer, end).
+  const createRoom = (c: FakeConn, rulesetId = 'house'): string => {
+    send(c, { type: 'CreateRoom', mapId: 'demo-loop', rulesetId });
     return c.last('RoomCreated')!.roomId;
   };
   const join = (c: FakeConn, roomId: string, name: string) => {
@@ -47,6 +48,10 @@ function setup(store = new MemorySnapshotStore(), botDelayMs = 400) {
   };
   return { hub, store, conn, send, createRoom, join };
 }
+
+/** Create a room with the server's default rules. */
+const send0 = (s: { send: (c: FakeConn, m: Record<string, unknown>) => void }, c: FakeConn): void =>
+  s.send(c, { type: 'CreateRoom', mapId: 'demo-loop' });
 
 const endPhase = (roomId: string, player: string): ClientMessage => ({
   type: 'Intent',
@@ -63,6 +68,8 @@ describe('Hub: lobby', () => {
   it('rejects unknown maps and malformed messages', () => {
     const { hub, conn, send } = setup();
     const c = conn();
+    send(c, { type: 'CreateRoom', mapId: 'demo-loop', rulesetId: 'nope' });
+    expect(c.last('Error')?.error).toMatch(/unknown rules/);
     send(c, { type: 'CreateRoom', mapId: 'nope' });
     expect(c.last('Error')?.error).toMatch(/unknown map/);
     send(c, { type: 'JoinRoom', roomId: 'ABCDEF' });
@@ -408,9 +415,25 @@ describe('Hub: undo', () => {
     expect(a.last('Error')?.error).toMatch(/nothing to undo/);
   });
 
+  it('plays the classic rules by default, with build-only opening turns', () => {
+    const s = setup();
+    const a = s.conn();
+    send0(s, a);
+    const roomId = a.last('RoomCreated')!.roomId;
+    s.join(a, roomId, 'Ada');
+    expect(a.last('RoomState')).toMatchObject({ room: { rulesetId: 'classic' } });
+    s.send(a, { type: 'StartGame', roomId });
+    expect(a.last('StateSync')).toMatchObject({ state: { ruleset: { id: 'classic' }, turn: { round: 1, phase: 'build' } } });
+    // Round 1 to round 2 hands the turn back to the same (only) player: undo must not reach back.
+    s.send(a, endPhase(roomId, 'p1'));
+    expect(a.last('StateSync')).toMatchObject({ canUndo: false, state: { turn: { round: 2, phase: 'build' } } });
+    s.send(a, endPhase(roomId, 'p1'));
+    expect(a.last('StateSync')).toMatchObject({ state: { turn: { round: 3, phase: 'move' } } });
+  });
+
   it('does not take back a delivery: it has drawn a card', () => {
     const board = loadBuiltinBoard('demo-loop');
-    const room = Room.create('ABCDEF', 'demo-loop', new Date(0));
+    const room = Room.create('ABCDEF', 'demo-loop', new Date(0), 'house');
     room.addSeat('Ada');
     const game = room.start(board, 1);
     if (!game.ok) throw new Error(game.error);

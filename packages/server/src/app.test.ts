@@ -70,7 +70,7 @@ describe('HTTP + WebSocket transport', () => {
     const { base, ws } = await start();
     const a = await client(ws);
     expect(await a.next('Hello')).toEqual({ type: 'Hello', protocol: 1 });
-    a.send({ type: 'CreateRoom', mapId: 'demo-loop' });
+    a.send({ type: 'CreateRoom', mapId: 'demo-loop', rulesetId: 'house' });
     const { roomId } = await a.next('RoomCreated');
     a.send({ type: 'JoinRoom', roomId, name: 'Ada' });
     await a.next('Joined');

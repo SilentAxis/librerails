@@ -14,6 +14,8 @@ export type Action =
   | { readonly type: 'UNLOAD'; readonly player: PlayerId; readonly commodity: string; readonly cardId: string }
   /** Dump one unit of cargo at a city, for no payout (to make room). */
   | { readonly type: 'DROP_LOAD'; readonly player: PlayerId; readonly commodity: string }
+  /** Instead of a turn: discard the whole hand, draw a new one, and end the turn. */
+  | { readonly type: 'DISCARD_HAND'; readonly player: PlayerId }
   | { readonly type: 'UPGRADE_TRAIN'; readonly player: PlayerId; readonly tier: number }
   | { readonly type: 'END_PHASE'; readonly player: PlayerId };
 

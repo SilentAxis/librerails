@@ -138,7 +138,7 @@ describe('UNLOAD', () => {
       expect(p.cash).toBe(40);
       expect(p.train.load).toEqual([]);
       expect(p.hand.map((c) => c.id)).toEqual(['d2']); // card discarded, replacement drawn
-      expect(r.state.demandDeck).toHaveLength(0);
+      expect(r.state.demandDeck.map((c) => c.id)).toEqual(['d1']); // the used card goes to the bottom
     }
   });
 

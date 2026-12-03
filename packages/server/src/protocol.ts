@@ -18,7 +18,7 @@ export const PROTOCOL_VERSION = 1;
 
 export type ClientMessage =
   /** Create a new room in the lobby state. Does not join it. */
-  | { readonly type: 'CreateRoom'; readonly mapId: string }
+  | { readonly type: 'CreateRoom'; readonly mapId: string; readonly rulesetId?: string }
   /**
    * Take a new seat (`name`), or reclaim an existing seat after a disconnect
    * (`token`). One connection may hold several seats in the same room: that is
@@ -69,6 +69,8 @@ export interface SeatView {
 export interface RoomView {
   readonly id: string;
   readonly mapId: string;
+  /** Which rules version the room plays. */
+  readonly rulesetId: string;
   readonly status: RoomStatus;
   readonly host: string | null;
   readonly seats: readonly SeatView[];
@@ -132,7 +134,11 @@ export function parseClientMessage(raw: string): Parsed {
   switch (v.type) {
     case 'CreateRoom':
       if (!str(v.mapId, LIMITS.idLength)) return bad('mapId');
-      return { ok: true, msg: { type: 'CreateRoom', mapId: v.mapId } };
+      if (v.rulesetId !== undefined && !str(v.rulesetId, LIMITS.idLength)) return bad('rulesetId');
+      return {
+        ok: true,
+        msg: { type: 'CreateRoom', mapId: v.mapId, ...(typeof v.rulesetId === 'string' ? { rulesetId: v.rulesetId } : {}) },
+      };
 
     case 'JoinRoom': {
       if (!roomOk) return bad('roomId');

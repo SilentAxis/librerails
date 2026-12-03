@@ -12,6 +12,7 @@ import type {
 import { asPlayerId } from './types.js';
 import { DEFAULT_RULESET } from './ruleset.js';
 import { nextInt, seedRng } from './rng.js';
+import { startTurn } from './reduce.js';
 
 export interface NewPlayer {
   readonly id: string;
@@ -77,7 +78,7 @@ export function createGame(opts: CreateGameOptions): GameState {
     train: { tier: 0, at: null, load: [] },
   }));
 
-  return {
+  const base: GameState = {
     id: opts.id,
     board: opts.board,
     ruleset,
@@ -87,5 +88,26 @@ export function createGame(opts: CreateGameOptions): GameState {
     turn: { player: 0, phase: 'build', spentThisTurn: 0, movedThisTurn: 0 },
     rngState,
     winner: null,
+    firstPlayer: ruleset.firstPlayerByPayout ? biggestPayoutSeat(players) : 0,
   };
+  return { ...base, turn: startTurn(base, 1, 0) };
+}
+
+/** The seat whose hand holds the biggest single payout; ties go to the next biggest, then the lower seat. */
+function biggestPayoutSeat(players: readonly Player[]): number {
+  const payouts = players.map((p) => p.hand.flatMap((c) => c.offers.map((o) => o.payout)).sort((a, b) => b - a));
+  let best = 0;
+  for (let i = 1; i < players.length; i++) {
+    const a = payouts[i]!;
+    const b = payouts[best]!;
+    for (let k = 0; k < Math.max(a.length, b.length); k++) {
+      const x = a[k] ?? -1;
+      const y = b[k] ?? -1;
+      if (x !== y) {
+        if (x > y) best = i;
+        break;
+      }
+    }
+  }
+  return best;
 }

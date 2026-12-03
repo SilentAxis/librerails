@@ -2,9 +2,9 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import type { Action } from './actions.js';
-import type { GameState, Player, PlayerId, TrackSegment, TurnPhase } from './types.js';
+import type { Coord, GameState, Milepost, Player, PlayerId, TrackSegment, TurnState } from './types.js';
 import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid.js';
-import { isTrainUpgrade, terrainBuildCost, trainUpgradeCost } from './ruleset.js';
+import { buildCostInto, isTrainUpgrade, trainUpgradeCost, turnPhases } from './ruleset.js';
 import { bridgeCost } from './crossings.js';
 
 export type ReduceResult =
@@ -13,8 +13,6 @@ export type ReduceResult =
 
 const ok = (state: GameState): ReduceResult => ({ ok: true, state });
 const err = (error: string): ReduceResult => ({ ok: false, error });
-
-const PHASE_ORDER: readonly TurnPhase[] = ['build', 'move', 'transfer', 'end'];
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -53,32 +51,127 @@ function ownSegmentKeys(state: GameState, player: PlayerId): Set<string> {
   return set;
 }
 
-/** How many of the map's great cities the player's network touches. */
-function greatCitiesConnected(state: GameState, player: PlayerId): number {
-  const nodes = playerNodeKeys(state, player);
-  let n = 0;
-  for (const m of state.board.mileposts) {
-    if (m.city?.great && nodes.has(coordKey(m.coord))) n++;
+/**
+ * Most of the map's great cities that one unbroken piece of the player's
+ * track joins (branches and loops count; separate pieces do not add up).
+ */
+export function greatCitiesConnected(state: GameState, player: PlayerId): number {
+  const adj = new Map<string, string[]>();
+  for (const seg of state.track) {
+    if (seg.owner !== player) continue;
+    const a = coordKey(seg.a);
+    const b = coordKey(seg.b);
+    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
   }
-  return n;
+  const great = new Set(state.board.mileposts.filter((m) => m.city?.great).map((m) => coordKey(m.coord)));
+  const seen = new Set<string>();
+  let best = 0;
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue;
+    let n = 0;
+    const stack = [start];
+    seen.add(start);
+    while (stack.length > 0) {
+      const k = stack.pop()!;
+      if (great.has(k)) n++;
+      for (const x of adj.get(k) ?? []) {
+        if (!seen.has(x)) {
+          seen.add(x);
+          stack.push(x);
+        }
+      }
+    }
+    best = Math.max(best, n);
+  }
+  return best;
+}
+
+/** Great cities needed to win on this board (never more than the board has). */
+export function greatCitiesNeeded(state: GameState): number {
+  const onBoard = state.board.mileposts.filter((m) => m.city?.great).length;
+  return Math.min(state.ruleset.greatCitiesToWin, onBoard);
+}
+
+/** The wealth goal, after any raises from tied finishes. */
+export function wealthGoal(state: GameState): number {
+  return state.ruleset.wealthGoal + (state.wealthGoalRaise ?? 0);
+}
+
+function meetsWinCondition(state: GameState, p: Player): boolean {
+  return greatCitiesConnected(state, p.id) >= greatCitiesNeeded(state) && p.cash >= wealthGoal(state);
 }
 
 /** First player (if any) who satisfies the win condition. */
 function evaluateWinner(state: GameState): PlayerId | null {
-  for (const p of state.players) {
-    if (
-      greatCitiesConnected(state, p.id) >= state.ruleset.greatCitiesToWin &&
-      p.cash >= state.ruleset.wealthGoal
-    ) {
-      return p.id;
-    }
-  }
+  for (const p of state.players) if (meetsWinCondition(state, p)) return p.id;
   return null;
 }
 
+/** House rules: the first player to qualify wins at once. Equal-turns games settle at the end of the round. */
 function withWinner(state: GameState): GameState {
+  if (state.ruleset.equalTurns) return state;
   const winner = evaluateWinner(state);
   return winner ? { ...state, winner } : state;
+}
+
+/* ------------------------------------------------------------------ */
+/* Turn order                                                          */
+/* ------------------------------------------------------------------ */
+
+/** Seats in the order they play in the given round. */
+export function seatOrder(state: GameState, round: number): number[] {
+  const n = state.players.length;
+  const first = state.firstPlayer ?? 0;
+  const order = Array.from({ length: n }, (_, i) => (first + i) % n);
+  const r = state.ruleset;
+  if (r.switchbackStart && round === 2 && (r.initialBuildTurns ?? 0) >= 2) order.reverse();
+  return order;
+}
+
+const roundOf = (t: TurnState): number => t.round ?? 1;
+
+function seqOf(state: GameState): number {
+  if (state.turn.seq !== undefined) return state.turn.seq;
+  return Math.max(0, seatOrder(state, roundOf(state.turn)).indexOf(state.turn.player));
+}
+
+/** A fresh turn for the seat at `seq` in `round`. */
+export function startTurn(state: GameState, round: number, seq: number): TurnState {
+  return {
+    player: seatOrder(state, round)[seq] ?? 0,
+    round,
+    seq,
+    phase: turnPhases(state.ruleset, round)[0]!,
+    spentThisTurn: 0,
+    movedThisTurn: 0,
+    majorBuilds: 0,
+    rented: [],
+    acted: false,
+  };
+}
+
+/** End the current player's turn: record a finish, settle the round, start the next turn. */
+function advanceTurn(state: GameState): GameState {
+  let s = state;
+  const actor = currentPlayer(s);
+  if (s.ruleset.equalTurns && actor && meetsWinCondition(s, actor) && !(s.finishers ?? []).includes(actor.id)) {
+    s = { ...s, finishers: [...(s.finishers ?? []), actor.id] };
+  }
+  const round = roundOf(s.turn);
+  const seq = seqOf(s) + 1;
+  if (seq < s.players.length) return { ...s, turn: startTurn(s, round, seq) };
+
+  // The round is over: settle any finish, then open the next round.
+  const finishers = s.finishers ?? [];
+  if (s.ruleset.equalTurns && finishers.length > 0) {
+    const cash = (id: PlayerId): number => s.players.find((p) => p.id === id)?.cash ?? 0;
+    const top = Math.max(...finishers.map(cash));
+    const leaders = finishers.filter((id) => cash(id) === top);
+    if (leaders.length === 1) return { ...s, winner: leaders[0]!, finishers: [] };
+    s = { ...s, finishers: [], wealthGoalRaise: (s.wealthGoalRaise ?? 0) + (s.ruleset.winTieRaise ?? 0) };
+  }
+  return { ...s, turn: startTurn(s, round + 1, 0) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -97,6 +190,15 @@ export function reduce(state: GameState, action: Action): ReduceResult {
   if (!actor) return err('no current player');
   if (action.player !== actor.id) return err('it is not your turn');
 
+  const r = dispatch(state, actor, action);
+  if (!r.ok || r.state.winner) return r;
+  // Anything but a turn change counts as having started the turn.
+  const sameTurn = r.state.turn.round === state.turn.round && r.state.turn.seq === state.turn.seq && r.state.turn.player === state.turn.player;
+  if (sameTurn && !r.state.turn.acted) return ok({ ...r.state, turn: { ...r.state.turn, acted: true } });
+  return r;
+}
+
+function dispatch(state: GameState, actor: Player, action: Action): ReduceResult {
   switch (action.type) {
     case 'BUILD_TRACK':
       return buildTrack(state, actor, action);
@@ -112,6 +214,8 @@ export function reduce(state: GameState, action: Action): ReduceResult {
       return dropCargo(state, actor, action);
     case 'END_PHASE':
       return endPhase(state);
+    case 'DISCARD_HAND':
+      return discardHand(state, actor);
     default: {
       const _exhaustive: never = action;
       return err(`unknown action: ${String(_exhaustive)}`);
@@ -141,23 +245,39 @@ function buildTrack(
     return err('that segment is already built');
   }
 
+  const rules = state.ruleset;
   const nodes = playerNodeKeys(state, actor.id);
   const aOwned = nodes.has(coordKey(action.a));
   const bOwned = nodes.has(coordKey(action.b));
+  const isMajor = (m: Milepost): boolean => m.city?.size === 'major';
 
-  if (nodes.size === 0) {
-    if (!mpA.city && !mpB.city) return err('your first track must touch a city');
-  } else if (!aOwned && !bOwned) {
+  // Which end the track is built from.
+  let from: Milepost | null;
+  if (aOwned) from = mpA;
+  else if (bOwned) from = mpB;
+  else if (rules.buildFrom === 'major-city') {
+    from = isMajor(mpA) ? mpA : isMajor(mpB) ? mpB : null;
+    if (!from) return err('new track must start from a major city or your own track');
+  } else if (nodes.size === 0) {
+    from = mpA.city ? mpA : mpB.city ? mpB : null;
+    if (!from) return err('your first track must touch a city');
+  } else {
     return err('a segment must connect to your existing network');
   }
+  const to = from === mpA ? mpB : mpA;
 
-  const costA = terrainBuildCost(state.ruleset, mpA.terrain);
-  const costB = terrainBuildCost(state.ruleset, mpB.terrain);
-  let cost: number;
-  if (aOwned && !bOwned) cost = costB;
-  else if (bOwned && !aOwned) cost = costA;
-  else cost = Math.max(costA, costB);
+  const costInto = (m: Milepost): number => buildCostInto(rules, m);
+  let cost = aOwned && bOwned ? Math.max(costInto(mpA), costInto(mpB)) : costInto(to);
   cost = Math.max(1, cost) + bridgeCost(state, action.a, action.b);
+
+  const majorBuilds = (state.turn.majorBuilds ?? 0) + (isMajor(from) ? 1 : 0);
+  if (rules.majorCityBuildsPerTurn !== undefined && isMajor(from) && majorBuilds > rules.majorCityBuildsPerTurn) {
+    return err(`you may build only ${rules.majorCityBuildsPerTurn} segments out of major cities in a turn`);
+  }
+  for (const m of [mpA, mpB]) {
+    const e = cityEntryError(state, actor.id, m);
+    if (e) return err(e);
+  }
 
   if (state.turn.spentThisTurn + cost > state.ruleset.buildBudgetPerTurn) {
     return err('that would exceed your build budget for this turn');
@@ -172,9 +292,28 @@ function buildTrack(
       ...state,
       players,
       track: [...state.track, seg],
-      turn: { ...state.turn, spentThisTurn: state.turn.spentThisTurn + cost },
+      turn: { ...state.turn, spentThisTurn: state.turn.spentThisTurn + cost, majorBuilds },
     }),
   );
+}
+
+/**
+ * Why `player` may not build into this milepost's city, or null if they may.
+ * Small and medium cities take track from only so many players, and so many segments each. */
+export function cityEntryError(state: GameState, player: PlayerId, m: Milepost): string | null {
+  const city = m.city;
+  if (!city || city.size === 'major') return null;
+  const limit = state.ruleset.cityEntryLimit?.[city.size];
+  const maxOwn = state.ruleset.maxOwnSegmentsIntoCity;
+  if (limit === undefined && maxOwn === undefined) return null;
+  const touching = state.track.filter((t) => sameCoord(t.a, m.coord) || sameCoord(t.b, m.coord));
+  const mine = touching.filter((t) => t.owner === player).length;
+  if (maxOwn !== undefined && mine >= maxOwn) return `you already have ${maxOwn} segments into ${city.name}`;
+  const others = new Set(touching.filter((t) => t.owner !== player).map((t) => t.owner));
+  if (limit !== undefined && mine === 0 && others.size >= limit) {
+    return `${city.name} already has track from ${limit} players`;
+  }
+  return null;
 }
 
 function upgradeTrain(
@@ -239,11 +378,31 @@ function moveTrain(
     if (!sameCoord(pos, first)) return err("the move must start at the train's current position");
   }
 
-  const own = ownSegmentKeys(state, actor.id);
+  const rules = state.ruleset;
+  const ownerOf = new Map(state.track.map((t) => [segmentKey(t.a, t.b), t.owner]));
+  const fee = rules.trackUseFee;
+  let cash = actor.cash;
+  const paid = new Map<PlayerId, number>();
+  const rented = [...(state.turn.rented ?? [])];
+  let prev: Coord | null = actor.train.at === null ? null : (actor.train.from ?? null);
   let steps = 0;
   for (; i < action.path.length; i++) {
     const next = action.path[i]!;
-    if (!own.has(segmentKey(pos, next))) return err('you can only move along your own track');
+    const owner = ownerOf.get(segmentKey(pos, next));
+    if (owner === undefined) return err('there is no track there');
+    if (owner !== actor.id) {
+      if (fee === undefined) return err('you can only move along your own track');
+      if (!rented.includes(owner)) {
+        if (cash < fee) return err(`you need $${fee} to use another player's track`);
+        cash -= fee;
+        paid.set(owner, (paid.get(owner) ?? 0) + fee);
+        rented.push(owner);
+      }
+    }
+    if (rules.reverseOnlyAtCity && prev && sameCoord(prev, next) && !milepostAt(state.board, pos)?.city) {
+      return err('a train can only reverse at a city');
+    }
+    prev = pos;
     pos = next;
     steps++;
   }
@@ -253,14 +412,16 @@ function moveTrain(
   }
 
   const dest = pos;
-  const players = updatePlayer(state.players, actor.id, (p) => ({
-    ...p,
-    train: { ...p.train, at: dest },
-  }));
+  const facing = steps > 0 ? prev : actor.train.at === null ? null : (actor.train.from ?? null);
+  const players = state.players.map((p) => {
+    if (p.id === actor.id) return { ...p, cash, train: { ...p.train, at: dest, from: facing } };
+    const got = paid.get(p.id);
+    return got ? { ...p, cash: p.cash + got } : p;
+  });
   return ok({
     ...state,
     players,
-    turn: { ...state.turn, movedThisTurn: state.turn.movedThisTurn + steps },
+    turn: { ...state.turn, movedThisTurn: state.turn.movedThisTurn + steps, rented },
   });
 }
 
@@ -339,8 +500,10 @@ function unloadCargo(
   const newLoad = actor.train.load.slice();
   newLoad.splice(loadIdx, 1);
 
+  // The used card goes to the bottom of the deck, standing in for the
+  // discard pile that is shuffled back in when the deck runs out.
   const drawn = state.demandDeck[0];
-  const newDeck = drawn ? state.demandDeck.slice(1) : state.demandDeck;
+  const newDeck = [...(drawn ? state.demandDeck.slice(1) : state.demandDeck), card];
   const newHand = actor.hand.filter((c) => c.id !== card.id);
   if (drawn) newHand.push(drawn);
 
@@ -359,14 +522,18 @@ function unloadCargo(
 /* ------------------------------------------------------------------ */
 
 function endPhase(state: GameState): ReduceResult {
-  const idx = PHASE_ORDER.indexOf(state.turn.phase);
-  const next = PHASE_ORDER[idx + 1];
-  if (next) {
-    return ok({ ...state, turn: { ...state.turn, phase: next } });
-  }
-  const nextPlayer = (state.turn.player + 1) % state.players.length;
-  return ok({
-    ...state,
-    turn: { player: nextPlayer, phase: 'build', spentThisTurn: 0, movedThisTurn: 0 },
-  });
+  const phases = turnPhases(state.ruleset, roundOf(state.turn));
+  const next = phases[phases.indexOf(state.turn.phase) + 1];
+  if (next) return ok({ ...state, turn: { ...state.turn, phase: next } });
+  return ok(advanceTurn(state));
+}
+
+/** Trade the whole hand for a new one, in place of the turn. */
+function discardHand(state: GameState, actor: Player): ReduceResult {
+  if (!state.ruleset.discardHand) return err('these rules do not allow discarding your hand');
+  if (state.turn.acted) return err('you can only discard your hand instead of taking your turn');
+  const deck = [...state.demandDeck, ...actor.hand];
+  const hand = deck.slice(0, state.ruleset.handSize);
+  const players = updatePlayer(state.players, actor.id, (p) => ({ ...p, hand }));
+  return ok(advanceTurn({ ...state, players, demandDeck: deck.slice(hand.length) }));
 }

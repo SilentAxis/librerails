@@ -7,7 +7,7 @@
  * WebSockets: anything with a `send` method is a connection.
  */
 
-import { BOT_TURN_ACTION_LIMIT, chooseBotAction } from '@librerails/core';
+import { BOT_TURN_ACTION_LIMIT, chooseBotAction, RULESETS } from '@librerails/core';
 import type { Action, Board, GameState } from '@librerails/core';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
@@ -43,7 +43,7 @@ export class Hub {
   /** Rooms with a computer move scheduled. */
   private readonly botTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** roomId → actions the bot on turn has taken this turn (safety net). */
-  private readonly botTurnActions = new Map<string, { player: number; count: number }>();
+  private readonly botTurnActions = new Map<string, { turn: string; count: number }>();
   private readonly botDelayMs: number;
 
   private readonly randomSeed: () => number;
@@ -117,7 +117,7 @@ export class Hub {
   private dispatch(conn: Conn, st: ConnState, msg: ClientMessage): string | void {
     switch (msg.type) {
       case 'CreateRoom':
-        return this.createRoom(conn, msg.mapId);
+        return this.createRoom(conn, msg.mapId, msg.rulesetId);
       case 'JoinRoom':
         return this.joinRoom(conn, st, msg);
       case 'LeaveSeat':
@@ -144,7 +144,7 @@ export class Hub {
     }
   }
 
-  private createRoom(conn: Conn, mapId: string): string | void {
+  private createRoom(conn: Conn, mapId: string, rulesetId?: string): string | void {
     if (this.rooms.size >= this.maxRooms) return 'the server is full';
     try {
       this.opts.loadBoard(mapId);
@@ -153,7 +153,8 @@ export class Hub {
     }
     let id = newRoomId();
     while (this.rooms.has(id)) id = newRoomId();
-    const room = Room.create(id, mapId, this.now());
+    if (rulesetId !== undefined && !RULESETS.some((r) => r.id === rulesetId)) return `unknown rules: ${rulesetId}`;
+    const room = Room.create(id, mapId, this.now(), rulesetId);
     this.rooms.set(id, room);
     this.holders.set(id, new Map());
     this.persist(room);
@@ -330,8 +331,10 @@ export class Hub {
     if (!seat || !game) return;
 
     // Count actions per turn; past the limit, end the phase whatever the bot thinks.
+    // A turn is told apart by round and position: the same player can play twice in a row.
+    const turnKey = (g: GameState): string => `${g.turn.player}/${g.turn.round ?? 0}/${g.turn.seq ?? 0}`;
     const counter = this.botTurnActions.get(room.id);
-    const count = counter?.player === game.turn.player ? counter.count : 0;
+    const count = counter?.turn === turnKey(game) ? counter.count : 0;
 
     let action: Action | null;
     try {
@@ -348,8 +351,8 @@ export class Hub {
       return;
     }
 
-    const player = room.game?.turn.player ?? -1;
-    this.botTurnActions.set(room.id, { player, count: player === game.turn.player ? count + 1 : 0 });
+    const now = room.game ? turnKey(room.game) : '';
+    this.botTurnActions.set(room.id, { turn: now, count: now === turnKey(game) ? count + 1 : 0 });
     this.scheduleBot(room);
   }
 

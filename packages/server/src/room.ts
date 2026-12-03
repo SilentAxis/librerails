@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { asGameId, createGame, generateDemandDeck, reduce } from '@librerails/core';
+import { asGameId, createGame, generateDemandDeck, reduce, RULESETS, rulesetById } from '@librerails/core';
 import type { Action, Board, GameState } from '@librerails/core';
 import type { RoomStatus, RoomView } from './protocol.js';
 
@@ -32,6 +32,8 @@ export interface RoomSnapshot {
   readonly version: number;
   readonly id: string;
   readonly mapId: string;
+  /** Rules version (see RULESETS in core). Older snapshots have none: the house rules. */
+  readonly rulesetId?: string;
   readonly createdAt: string;
   readonly status: RoomStatus;
   readonly seats: readonly Seat[];
@@ -88,11 +90,12 @@ export class Room {
     this.snap = snap;
   }
 
-  static create(id: string, mapId: string, now: Date): Room {
+  static create(id: string, mapId: string, now: Date, rulesetId: string = RULESETS[0]!.id!): Room {
     return new Room({
       version: SNAPSHOT_VERSION,
       id,
       mapId,
+      rulesetId: rulesetById(rulesetId).id!,
       createdAt: now.toISOString(),
       status: 'lobby',
       seats: [],
@@ -136,6 +139,7 @@ export class Room {
     return {
       id: this.snap.id,
       mapId: this.snap.mapId,
+      rulesetId: this.snap.rulesetId ?? 'house',
       status: this.snap.status,
       host: this.host,
       seats: this.snap.seats.map((s) => ({
@@ -245,6 +249,7 @@ export class Room {
     const game = createGame({
       id: asGameId(this.snap.id),
       board,
+      ruleset: rulesetById(this.snap.rulesetId ?? 'house'),
       players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
       demandDeck: generateDemandDeck(board, { seed, size: deckSizeFor(board) }),
       seed,
@@ -272,12 +277,14 @@ export class Room {
     }
     if (!result.ok) return fail(result.error);
 
-    // A new turn starts a fresh undo history. So does a delivery: it draws a
-    // card the player has now seen, so it cannot be taken back.
-    // (Ending the end phase passes the turn, even back to the same player in a
-    // one-player game.)
-    const newTurn = action.type === 'END_PHASE' && game.turn.phase === 'end';
-    const fresh = newTurn || action.type === 'UNLOAD' || !this.snap.undoBase;
+    // A new turn starts a fresh undo history. So does anything that draws a
+    // card the player has now seen (a delivery, a new hand): it cannot be
+    // taken back. A turn can pass back to the same player (one-player games,
+    // the switchback opening), so compare the round and position too.
+    const t0 = game.turn;
+    const t1 = result.state.turn;
+    const newTurn = t0.player !== t1.player || t0.round !== t1.round || t0.seq !== t1.seq;
+    const fresh = newTurn || action.type === 'UNLOAD' || action.type === 'DISCARD_HAND' || !this.snap.undoBase;
     this.snap = {
       ...this.snap,
       game: result.state,

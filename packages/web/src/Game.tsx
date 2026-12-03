@@ -2,7 +2,17 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { asPlayerId, isTrainUpgrade, milepostAt, reduce, sameCoord, trainUpgradeCost } from '@librerails/core';
+import {
+  asPlayerId,
+  greatCitiesNeeded,
+  isTrainUpgrade,
+  milepostAt,
+  reduce,
+  sameCoord,
+  trainUpgradeCost,
+  turnPhases,
+  wealthGoal,
+} from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type PlanMode } from './Board';
 import { BoardIndex } from './geometry';
@@ -96,12 +106,13 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     if (me) conn.intent({ type: 'END_PHASE', player: me });
   }, [me, conn]);
 
-  // Load/deliver is the last real step: End turn skips the empty end phase.
+  // End turn steps through whatever phases are left this turn.
   const endTurn = useCallback(() => {
     if (!me) return;
-    const steps = phase === 'transfer' ? 2 : 1;
+    const phases = turnPhases(game.ruleset, game.turn.round ?? 1);
+    const steps = Math.max(1, phases.length - phases.indexOf(phase));
     for (let i = 0; i < steps; i++) conn.intent({ type: 'END_PHASE', player: me });
-  }, [me, conn, phase]);
+  }, [me, conn, phase, game.ruleset, game.turn.round]);
 
   // Keyboard shortcuts (ignored while typing).
   useEffect(() => {
@@ -201,7 +212,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         </nav>
         <div className="panel-body">
           {tab === 'turn' && <TrainPanel conn={conn} game={game} me={mePlayer} myTurn={myTurn} />}
-          {tab === 'contracts' && <Contracts game={game} me={mePlayer} />}
+          {tab === 'contracts' && <Contracts game={game} me={mePlayer} myTurn={myTurn} conn={conn} />}
           {tab === 'players' && <Players game={game} conn={conn} bots={bots} />}
           {tab === 'chat' && <Chat conn={conn} game={game} me={me} />}
         </div>
@@ -253,7 +264,7 @@ function ActionBar(props: {
     if (movePreview && props.planLength > (props.trainPlaced ? 1 : 0)) {
       status = movePreview.ok
         ? props.trainPlaced
-          ? `Move ${movePreview.steps} · ${movePreview.remaining} left`
+          ? `Move ${movePreview.steps} · ${movePreview.remaining} left${movePreview.fee ? ` · $${movePreview.fee} to use others' track` : ''}`
           : 'Place your train here'
         : movePreview.error!;
       tone = movePreview.ok ? 'ok' : 'bad';
@@ -281,7 +292,7 @@ function ActionBar(props: {
       <div className="ab-top">
         <span className="swatch" style={{ background: active.color }} />
         <span className="ab-who">{active.name}</span>
-        <span className="phase">{game.turn.phase}</span>
+        <span className="phase">{phaseLabel(game)}</span>
         {meter && (
           <span className="meter" title={`${meter.label}: ${meter.value} of ${meter.max}`}>
             <span className="meter-fill" style={{ width: `${Math.max(0, (meter.value / Math.max(1, meter.max)) * 100)}%` }} />
@@ -316,7 +327,7 @@ function ActionBar(props: {
               </button>
             </>
           )}
-          {game.turn.phase === 'transfer' || game.turn.phase === 'end' ? (
+          {isLastStep(game) ? (
             <button type="button" onClick={props.onEndTurn}>
               End turn
             </button>
@@ -329,6 +340,21 @@ function ActionBar(props: {
       )}
     </div>
   );
+}
+
+/** True when the current phase is the last thing to do this turn (an empty end phase does not count). */
+function isLastStep(game: GameState): boolean {
+  const phases = turnPhases(game.ruleset, game.turn.round ?? 1);
+  const i = phases.indexOf(game.turn.phase);
+  return i >= phases.length - 1 || (phases[i + 1] === 'end' && i + 1 === phases.length - 1);
+}
+
+/** The phase, and the opening round when the rules have build-only openings. */
+function phaseLabel(game: GameState): string {
+  const opening = game.ruleset.initialBuildTurns ?? 0;
+  const round = game.turn.round ?? 1;
+  if (round <= opening) return `opening ${round}/${opening}: build`;
+  return game.turn.phase;
 }
 
 function TrainPanel({
@@ -455,10 +481,35 @@ function TrainPanel({
   );
 }
 
-function Contracts({ game, me }: { game: GameState; me: Player | null }) {
+function Contracts({
+  game,
+  me,
+  myTurn,
+  conn,
+}: {
+  game: GameState;
+  me: Player | null;
+  myTurn: boolean;
+  conn: GameConnection;
+}) {
   if (!me) return <p className="muted">You are watching this game.</p>;
+  const discard: Action = { type: 'DISCARD_HAND', player: me.id };
+  const canDiscard = myTurn && !!game.ruleset.discardHand && allowed(game, discard);
   return (
     <div className="stack">
+      {myTurn && game.ruleset.discardHand && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={!canDiscard}
+          title="Discard all your contracts and draw new ones. This takes your whole turn."
+          onClick={() => {
+            if (window.confirm('Trade in all your contracts for new ones? This uses up your whole turn.')) conn.intent(discard);
+          }}
+        >
+          Trade in all contracts (uses your turn)
+        </button>
+      )}
       {me.hand.length === 0 && <p className="muted">No contracts.</p>}
       {me.hand.map((card) => (
         <div key={card.id} className="contract">
@@ -500,7 +551,9 @@ function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; 
         </div>
       ))}
       <p className="hint">
-        Win: connect {game.ruleset.greatCitiesToWin} great cities and reach ${game.ruleset.wealthGoal}.
+        {game.ruleset.name ?? 'Rules'}: to win, join {greatCitiesNeeded(game)} great cities in one unbroken line and hold $
+        {wealthGoal(game)}
+        {game.ruleset.equalTurns ? ' at the end of your turn; the round is then finished and the most cash wins.' : '.'}
       </p>
     </div>
   );
