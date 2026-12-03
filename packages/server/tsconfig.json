@@ -7,5 +7,5 @@
   },
   "references": [{ "path": "../core" }, { "path": "../mapfmt" }],
   "include": ["src/**/*"],
-  "exclude": ["dist"]
+  "exclude": ["src/**/*.test.ts", "dist"]
 }

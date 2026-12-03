@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The LibreRails contributors
+
+/**
+ * The board: a canvas with a camera. All input goes through Pointer Events so
+ * mouse, touch and pen behave the same way:
+ *
+ * - drag from a milepost: plan a route (snaps to mileposts, gaps auto-routed);
+ * - drag from empty space: pan;  two fingers: pinch-zoom and pan;
+ * - tap a milepost: start a plan, or extend the plan to it (tap, tap: done);
+ * - wheel / trackpad pinch: zoom at the cursor.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Coord, GameState, Milepost, PlayerId } from '@librerails/core';
+import { coordKey, sameCoord } from '@librerails/core';
+import {
+  BoardIndex,
+  fitBoard,
+  HEX_SIZE,
+  MILEPOST_SPACING,
+  panBy,
+  screenToWorld,
+  toWorld,
+  zoomAt,
+  type Camera,
+  type Point,
+} from './geometry';
+import type { MovePreview, TrackPreview } from './planner';
+
+export type PlanMode = 'build' | 'move' | 'view';
+
+export interface BoardProps {
+  readonly game: GameState;
+  readonly index: BoardIndex;
+  readonly mode: PlanMode;
+  readonly me: PlayerId | null;
+  readonly plan: readonly Coord[];
+  readonly trackPreview: TrackPreview | null;
+  readonly movePreview: MovePreview | null;
+  /** Called with a milepost the user pressed, tapped or dragged onto. */
+  readonly onPlanPoint: (c: Coord, kind: 'start' | 'extend') => void;
+}
+
+const TERRAIN_FILL: Record<string, string> = {
+  plain: '#26402c',
+  forest: '#1b3624',
+  hill: '#4a4026',
+  mountain: '#3d3d45',
+  alpine: '#5e636d',
+  water: '#183a55',
+};
+
+const TAP_SLOP = 8; // screen px a pointer may wander and still be a tap
+
+interface Gesture {
+  kind: 'pan' | 'plan' | 'pinch';
+  startX: number;
+  startY: number;
+  moved: boolean;
+  lastKey: string | null;
+  /** Milepost under the first press, for tap handling. */
+  pressed: Milepost | null;
+  pinchDist?: number;
+  pinchMid?: Point;
+}
+
+export function Board(props: BoardProps) {
+  const { game, index, mode } = props;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [cam, setCam] = useState<Camera | null>(null);
+  const [hover, setHover] = useState<Coord | null>(null);
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<Gesture | null>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const camRef = useRef(cam);
+  camRef.current = cam;
+
+  /* ---- sizing ---- */
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    // Measure now too: ResizeObserver callbacks are deferred in hidden tabs.
+    const r0 = el.getBoundingClientRect();
+    setSize({ w: Math.floor(r0.width), h: Math.floor(r0.height) });
+    const ro = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setSize({ w: Math.floor(width), h: Math.floor(height) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fit = useCallback(() => {
+    if (size.w === 0 || size.h === 0) return;
+    // Keep the board clear of the floating action bar.
+    const bar = wrapRef.current?.parentElement?.querySelector('.action-bar');
+    const barH = bar ? bar.getBoundingClientRect().height + 16 : 0;
+    setCam(fitBoard(index.board, size.w, size.h, Math.min(48, size.w / 12), barH));
+  }, [index, size.w, size.h]);
+
+  // Fit when the board or the viewport changes (e.g. rotating a tablet),
+  // until the player pans or zooms themselves.
+  const userMoved = useRef(false);
+  const fittedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (size.w === 0) return;
+    if (fittedFor.current !== index.board.id) {
+      fittedFor.current = index.board.id;
+      userMoved.current = false;
+    }
+    if (!userMoved.current) fit();
+  }, [fit, index, size.w, size.h]);
+
+  const fitAndReset = useCallback(() => {
+    userMoved.current = false;
+    fit();
+  }, [fit]);
+
+  /* ---- drawing ---- */
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !cam || size.w === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== size.w * dpr || canvas.height !== size.h * dpr) {
+      canvas.width = size.w * dpr;
+      canvas.height = size.h * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const raf = requestAnimationFrame(() =>
+      draw(ctx, dpr, size, cam, propsRef.current, hover),
+    );
+    return () => cancelAnimationFrame(raf);
+  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, mode]);
+
+  /* ---- input ---- */
+  const hitRadius = (pointerType: string, c: Camera): number => {
+    // Fingers are imprecise: allow a bigger radius, at least ~24 screen px.
+    const base = pointerType === 'mouse' ? MILEPOST_SPACING * 0.5 : MILEPOST_SPACING * 0.7;
+    return Math.max(base, (pointerType === 'mouse' ? 12 : 24) / c.zoom);
+  };
+
+  const localPoint = (e: { clientX: number; clientY: number }): Point => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const hitTest = (p: Point, pointerType: string): Milepost | undefined => {
+    const c = camRef.current;
+    if (!c) return undefined;
+    return index.nearest(screenToWorld(c, p), hitRadius(pointerType, c));
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    try {
+      // Keep receiving moves when a finger slides off the canvas.
+      canvasRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* the pointer is already gone (e.g. a very quick tap): carry on */
+    }
+    const p = localPoint(e);
+    pointers.current.set(e.pointerId, p);
+
+    if (pointers.current.size === 2) {
+      // Second finger: switch whatever was going on into a pinch.
+      const [a, b] = [...pointers.current.values()] as [Point, Point];
+      gesture.current = {
+        kind: 'pinch',
+        startX: p.x,
+        startY: p.y,
+        moved: true,
+        lastKey: null,
+        pressed: null,
+        pinchDist: Math.hypot(a.x - b.x, a.y - b.y),
+        pinchMid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      };
+      return;
+    }
+    if (pointers.current.size > 2) return;
+
+    const hit = e.button === 1 ? undefined : hitTest(p, e.pointerType);
+    const canPlan = propsRef.current.mode !== 'view' && hit !== undefined;
+    gesture.current = {
+      kind: canPlan ? 'plan' : 'pan',
+      startX: p.x,
+      startY: p.y,
+      moved: false,
+      lastKey: hit ? coordKey(hit.coord) : null,
+      pressed: hit ?? null,
+    };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = localPoint(e);
+    if (e.pointerType === 'mouse' && pointers.current.size === 0) {
+      const h = hitTest(p, 'mouse');
+      setHover((prev) => (h ? (prev && sameCoord(prev, h.coord) ? prev : h.coord) : null));
+    }
+    const prevP = pointers.current.get(e.pointerId);
+    if (!prevP) return;
+    pointers.current.set(e.pointerId, p);
+    const g = gesture.current;
+    if (!g) return;
+
+    if (g.kind === 'pinch' && pointers.current.size >= 2) {
+      userMoved.current = true;
+      const [a, b] = [...pointers.current.values()] as [Point, Point];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      // Capture the previous values now: React may run the updater later,
+      // after `g` has already been overwritten by newer events.
+      const prevMid = g.pinchMid!;
+      const prevDist = g.pinchDist ?? 0;
+      setCam((c) => {
+        if (!c) return c;
+        let next = panBy(c, mid.x - prevMid.x, mid.y - prevMid.y);
+        if (prevDist > 0 && dist > 0) next = zoomAt(next, mid, dist / prevDist);
+        return next;
+      });
+      g.pinchDist = dist;
+      g.pinchMid = mid;
+      return;
+    }
+
+    if (!g.moved && Math.hypot(p.x - g.startX, p.y - g.startY) > TAP_SLOP) {
+      g.moved = true;
+      if (g.kind === 'plan' && g.pressed) propsRef.current.onPlanPoint(g.pressed.coord, 'start');
+    }
+    if (!g.moved) return;
+
+    if (g.kind === 'pan') {
+      userMoved.current = true;
+      setCam((c) => (c ? panBy(c, p.x - prevP.x, p.y - prevP.y) : c));
+    } else if (g.kind === 'plan') {
+      const h = hitTest(p, e.pointerType);
+      if (h && coordKey(h.coord) !== g.lastKey) {
+        g.lastKey = coordKey(h.coord);
+        propsRef.current.onPlanPoint(h.coord, 'extend');
+      }
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointers.current.delete(e.pointerId);
+    const g = gesture.current;
+    if (pointers.current.size > 0) {
+      // Lifting one finger of a pinch: keep panning with the other.
+      if (g?.kind === 'pinch') {
+        const [rest] = [...pointers.current.values()] as [Point];
+        gesture.current = { kind: 'pan', startX: rest.x, startY: rest.y, moved: true, lastKey: null, pressed: null };
+      }
+      return;
+    }
+    gesture.current = null;
+    if (!g || g.moved || e.type === 'pointercancel') return;
+    // A tap.
+    if (g.pressed && propsRef.current.mode !== 'view') {
+      const plan = propsRef.current.plan;
+      propsRef.current.onPlanPoint(g.pressed.coord, plan.length === 0 ? 'start' : 'extend');
+    }
+  };
+
+  // Wheel needs a non-passive listener to stop the page from scrolling.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = localPoint(e);
+      // Trackpad pinch arrives as ctrl+wheel with small deltas.
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      userMoved.current = true;
+      setCam((c) => (c ? zoomAt(c, p, factor) : c));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const zoomButton = (factor: number) => {
+    userMoved.current = true;
+    setCam((c) => (c ? zoomAt(c, { x: size.w / 2, y: size.h / 2 }, factor) : c));
+  };
+
+  return (
+    <div className="board" ref={wrapRef}>
+      <canvas
+        ref={canvasRef}
+        style={{ width: size.w, height: size.h }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerLeave={() => setHover(null)}
+        onContextMenu={(e) => e.preventDefault()}
+        role="img"
+        aria-label={`Game board: ${index.board.name}`}
+      />
+      <div className="zoom-controls">
+        <button type="button" aria-label="Zoom in" onClick={() => zoomButton(1.25)}>
+          +
+        </button>
+        <button type="button" aria-label="Zoom out" onClick={() => zoomButton(0.8)}>
+          −
+        </button>
+        <button type="button" aria-label="Fit board to screen" onClick={fitAndReset}>
+          ⤢
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                           */
+/* ------------------------------------------------------------------ */
+
+function hexPath(ctx: CanvasRenderingContext2D, center: Point, r: number, flat: boolean): void {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i - (flat ? 0 : 30));
+    const x = center.x + r * Math.cos(a);
+    const y = center.y + r * Math.sin(a);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function draw(
+  ctx: CanvasRenderingContext2D,
+  dpr: number,
+  size: { w: number; h: number },
+  cam: Camera,
+  p: BoardProps,
+  hover: Coord | null,
+): void {
+  const { game } = p;
+  const layout = game.board.layout ?? 'pointy';
+  const toW = (c: Coord): Point => toWorld(c, layout);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b0e13';
+  ctx.fillRect(0, 0, size.w, size.h);
+
+  // World space from here; text sizes are divided by zoom to stay readable.
+  ctx.setTransform(dpr * cam.zoom, 0, 0, dpr * cam.zoom, -cam.x * cam.zoom * dpr, -cam.y * cam.zoom * dpr);
+  const px = (n: number): number => n / cam.zoom; // screen px → world units
+
+  // Terrain hexes.
+  for (const m of game.board.mileposts) {
+    const c = toW(m.coord);
+    hexPath(ctx, c, HEX_SIZE * 0.97, layout === 'flat');
+    ctx.fillStyle = TERRAIN_FILL[m.terrain] ?? '#333';
+    ctx.fill();
+  }
+
+  // Built track.
+  const colorOf = new Map(game.players.map((pl) => [pl.id as string, pl.color]));
+  ctx.lineCap = 'round';
+  for (const s of game.track) {
+    const a = toW(s.a);
+    const b = toW(s.b);
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = 11;
+    line(ctx, a, b);
+    ctx.strokeStyle = colorOf.get(s.owner) ?? '#888';
+    ctx.lineWidth = 7;
+    line(ctx, a, b);
+  }
+
+  // Planned track: green where the engine accepts it, red from the first refusal.
+  if (p.mode === 'build' && p.trackPreview) {
+    ctx.setLineDash([10, 8]);
+    for (const s of p.trackPreview.segments) {
+      ctx.strokeStyle = s.error ? '#f85149' : s.existing ? '#8b949e' : '#3fb950';
+      ctx.lineWidth = 6;
+      line(ctx, toW(s.a), toW(s.b));
+    }
+    ctx.setLineDash([]);
+    ctx.font = `600 ${px(12)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const s of p.trackPreview.segments) {
+      if (s.existing || s.error) continue;
+      const a = toW(s.a);
+      const b = toW(s.b);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      ctx.fillStyle = '#0b0e13';
+      ctx.beginPath();
+      ctx.arc(mid.x, mid.y, px(10), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3fb950';
+      ctx.fillText(String(s.cost), mid.x, mid.y);
+    }
+  }
+
+  // Planned move.
+  if (p.mode === 'move' && p.plan.length > 1) {
+    ctx.strokeStyle = p.movePreview?.ok ? '#4aa3ff' : '#f85149';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([4, 8]);
+    ctx.beginPath();
+    p.plan.forEach((c, i) => {
+      const w = toW(c);
+      if (i === 0) ctx.moveTo(w.x, w.y);
+      else ctx.lineTo(w.x, w.y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Mileposts and cities.
+  for (const m of game.board.mileposts) {
+    const c = toW(m.coord);
+    const isPlanEnd = p.plan.length > 0 && sameCoord(p.plan[p.plan.length - 1]!, m.coord);
+    const isHover = hover !== null && sameCoord(hover, m.coord);
+    if (m.city) {
+      const r = m.city.size === 'major' ? 15 : m.city.size === 'medium' ? 12 : 10;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#d9dee5';
+      ctx.fill();
+      ctx.lineWidth = m.city.great ? 4 : 2;
+      ctx.strokeStyle = m.city.great ? '#ffd166' : '#0b0e13';
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#c9d1d9';
+      ctx.fill();
+    }
+    if (isPlanEnd || isHover) {
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 20, 0, Math.PI * 2);
+      ctx.lineWidth = px(2.5);
+      ctx.strokeStyle = isPlanEnd ? '#4aa3ff' : 'rgba(255,255,255,0.5)';
+      ctx.stroke();
+    }
+  }
+
+  // City labels on top, sized in screen pixels.
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  // Thin labels out when zoomed out, so big maps stay readable on phones.
+  const spacing = MILEPOST_SPACING * cam.zoom; // screen px between mileposts
+  const showName = (size: string): boolean => size === 'major' || spacing >= (size === 'medium' ? 26 : 40);
+  const showGoods = spacing >= 48;
+  for (const m of game.board.mileposts) {
+    if (!m.city || !showName(m.city.size)) continue;
+    const c = toW(m.coord);
+    ctx.font = `600 ${px(13)}px system-ui, sans-serif`;
+    ctx.lineWidth = px(3);
+    ctx.strokeStyle = '#0b0e13';
+    ctx.fillStyle = '#e6edf3';
+    const y = c.y - 20 - px(4);
+    ctx.strokeText(m.city.name, c.x, y);
+    ctx.fillText(m.city.name, c.x, y);
+    if (showGoods && m.city.produces.length > 0) {
+      ctx.font = `${px(11)}px system-ui, sans-serif`;
+      ctx.fillStyle = '#9aa7b4';
+      const y2 = c.y + 20 + px(12);
+      ctx.strokeText(m.city.produces.join(', '), c.x, y2);
+      ctx.fillText(m.city.produces.join(', '), c.x, y2);
+    }
+  }
+
+  // Trains.
+  game.players.forEach((pl, i) => {
+    if (!pl.train.at) return;
+    const c = toW(pl.train.at);
+    const offset = (i - (game.players.length - 1) / 2) * 6;
+    const w = 26;
+    const h = 16;
+    ctx.fillStyle = pl.color;
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = 2;
+    roundRect(ctx, c.x - w / 2 + offset, c.y - h / 2 + offset, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+    if (pl.train.load.length > 0) {
+      ctx.fillStyle = '#05070a';
+      ctx.font = `700 11px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(pl.train.load.length), c.x + offset, c.y + offset + 1);
+    }
+  });
+
+}
+
+function line(ctx: CanvasRenderingContext2D, a: Point, b: Point): void {
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}

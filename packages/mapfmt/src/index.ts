@@ -6,4 +6,4 @@ export * from './importer.js';
 export * from './maps/index.js';
 
 // Register built-in importers (side effects).
-import './importers/legacyCrayonRail.js';
+export * from './importers/legacyCrayonRail.js';

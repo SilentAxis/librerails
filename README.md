@@ -34,6 +34,27 @@ npm run dev:server   # starts the game server (http + websocket)
 npm run dev:web      # starts the web client (Vite dev server)
 ```
 
+### Playing on phones and tablets
+
+LibreRails runs in any modern mobile browser; there is nothing to install.
+During development `npm run dev:web` listens on your local network, so a phone
+on the same Wi-Fi can open the "Network" address Vite prints. Share a room with
+the **Invite** button.
+
+### Importing a map file you own
+
+LibreRails can convert map files from older crayon-rail programs that you
+already own, so you can play them on your own server:
+
+```bash
+npm run build
+npm run import-map -- path/to/your-map.ebm   # writes to imports/ (git-ignored)
+npm run dev:server                           # lists it as "imported, your file"
+```
+
+Imported maps stay on your machine. Never commit or share them: see
+[`docs/IP-POLICY.md`](docs/IP-POLICY.md).
+
 ## Run with Docker
 
 ```bash

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The LibreRails contributors
+
+/**
+ * Wire protocol v1 (JSON over WebSocket).
+ *
+ * Clients send intents; the server validates everything against the engine and
+ * its own room bookkeeping, and never trusts client-computed state.
+ */
+
+import type { Action, GameState } from '@librerails/core';
+
+export const PROTOCOL_VERSION = 1;
+
+/* ------------------------------------------------------------------ */
+/* Client → server                                                     */
+/* ------------------------------------------------------------------ */
+
+export type ClientMessage =
+  /** Create a new room in the lobby state. Does not join it. */
+  | { readonly type: 'CreateRoom'; readonly mapId: string }
+  /**
+   * Take a new seat (`name`), or reclaim an existing seat after a disconnect
+   * (`token`). One connection may hold several seats in the same room: that is
+   * hot-seat play.
+   */
+  | {
+      readonly type: 'JoinRoom';
+      readonly roomId: string;
+      readonly name?: string;
+      readonly color?: string;
+      readonly token?: string;
+    }
+  /** Give up a seat. Only allowed while the room is still in the lobby. */
+  | { readonly type: 'LeaveSeat'; readonly roomId: string; readonly seat: string }
+  /** Start the game. Only the host seat's holder may do this. */
+  | { readonly type: 'StartGame'; readonly roomId: string; readonly seed?: number }
+  /** A game action. `action.player` must be a seat this connection holds. */
+  | { readonly type: 'Intent'; readonly roomId: string; readonly action: Action }
+  | { readonly type: 'Chat'; readonly roomId: string; readonly seat: string; readonly text: string };
+
+/* ------------------------------------------------------------------ */
+/* Server → client                                                     */
+/* ------------------------------------------------------------------ */
+
+export type RoomStatus = 'lobby' | 'playing' | 'finished';
+
+export interface SeatView {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly connected: boolean;
+}
+
+/** Public view of a room. Never contains seat tokens. */
+export interface RoomView {
+  readonly id: string;
+  readonly mapId: string;
+  readonly status: RoomStatus;
+  readonly host: string | null;
+  readonly seats: readonly SeatView[];
+  readonly maxSeats: number;
+}
+
+export type ServerMessage =
+  | { readonly type: 'Hello'; readonly protocol: number }
+  | { readonly type: 'RoomCreated'; readonly roomId: string }
+  /** Sent only to the connection that took or reclaimed the seat. Keep the token secret. */
+  | { readonly type: 'Joined'; readonly roomId: string; readonly seat: string; readonly token: string }
+  | { readonly type: 'RoomState'; readonly room: RoomView }
+  | { readonly type: 'StateSync'; readonly roomId: string; readonly state: GameState }
+  | { readonly type: 'Chat'; readonly roomId: string; readonly from: string; readonly text: string }
+  | { readonly type: 'Error'; readonly error: string };
+
+/* ------------------------------------------------------------------ */
+/* Validation                                                          */
+/* ------------------------------------------------------------------ */
+
+export const LIMITS = {
+  nameLength: 32,
+  chatLength: 500,
+  tokenLength: 128,
+  idLength: 64,
+} as const;
+
+type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const str = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.length > 0 && v.length <= max;
+
+const optStr = (v: unknown, max: number): boolean => v === undefined || str(v, max);
+
+/**
+ * Shape-check an incoming message. This guards the server's own bookkeeping;
+ * the content of `Intent.action` is validated by the engine's `reduce`, which
+ * rejects anything malformed.
+ */
+export function parseClientMessage(raw: string): Parsed {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'invalid JSON' };
+  }
+  if (!isObj(v)) return { ok: false, error: 'message must be an object' };
+
+  const bad = (what: string): Parsed => ({ ok: false, error: `invalid ${String(v.type)}: ${what}` });
+  const roomOk = str(v.roomId, LIMITS.idLength);
+
+  switch (v.type) {
+    case 'CreateRoom':
+      if (!str(v.mapId, LIMITS.idLength)) return bad('mapId');
+      return { ok: true, msg: { type: 'CreateRoom', mapId: v.mapId } };
+
+    case 'JoinRoom': {
+      if (!roomOk) return bad('roomId');
+      if (!optStr(v.name, LIMITS.nameLength)) return bad('name');
+      if (!optStr(v.color, 16) || (v.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(String(v.color))))
+        return bad('color');
+      if (!optStr(v.token, LIMITS.tokenLength)) return bad('token');
+      if (v.name === undefined && v.token === undefined) return bad('name or token required');
+      return {
+        ok: true,
+        msg: {
+          type: 'JoinRoom',
+          roomId: v.roomId as string,
+          ...(v.name !== undefined ? { name: (v.name as string).trim() } : {}),
+          ...(v.color !== undefined ? { color: v.color as string } : {}),
+          ...(v.token !== undefined ? { token: v.token as string } : {}),
+        },
+      };
+    }
+
+    case 'LeaveSeat':
+      if (!roomOk) return bad('roomId');
+      if (!str(v.seat, LIMITS.idLength)) return bad('seat');
+      return { ok: true, msg: { type: 'LeaveSeat', roomId: v.roomId as string, seat: v.seat } };
+
+    case 'StartGame':
+      if (!roomOk) return bad('roomId');
+      if (v.seed !== undefined && !Number.isSafeInteger(v.seed)) return bad('seed');
+      return {
+        ok: true,
+        msg: {
+          type: 'StartGame',
+          roomId: v.roomId as string,
+          ...(v.seed !== undefined ? { seed: v.seed as number } : {}),
+        },
+      };
+
+    case 'Intent':
+      if (!roomOk) return bad('roomId');
+      if (!isObj(v.action) || typeof v.action.type !== 'string' || typeof v.action.player !== 'string')
+        return bad('action');
+      return {
+        ok: true,
+        msg: { type: 'Intent', roomId: v.roomId as string, action: v.action as unknown as Action },
+      };
+
+    case 'Chat':
+      if (!roomOk) return bad('roomId');
+      if (!str(v.seat, LIMITS.idLength)) return bad('seat');
+      if (!str(v.text, LIMITS.chatLength)) return bad('text');
+      return { ok: true, msg: { type: 'Chat', roomId: v.roomId as string, seat: v.seat, text: v.text } };
+
+    default:
+      return { ok: false, error: `unknown message type: ${String(v.type)}` };
+  }
+}

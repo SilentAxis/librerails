@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import type { Board, CitySize, Milepost, Terrain } from '@librerails/core';
+import type { Board, BoardLayout, CitySize, Milepost, Terrain } from '@librerails/core';
 
 /**
  * The native LibreRails map format: a small, documented JSON document. Content
@@ -32,6 +32,8 @@ export interface LrMapFile {
   /** SPDX or human license of this map's *content* (e.g. "CC-BY-SA-4.0"). */
   readonly license?: string;
   readonly attribution?: string;
+  /** Hex orientation for drawing; defaults to `pointy`. */
+  readonly layout?: BoardLayout;
   readonly mileposts: readonly LrMilepost[];
 }
 
@@ -84,7 +86,10 @@ export function parseLrMap(json: unknown): Board {
     return mp;
   });
 
-  return { id: root['id'], name: root['name'], mileposts };
+  const layout = root['layout'];
+  if (layout !== undefined && layout !== 'pointy' && layout !== 'flat') fail('"layout" must be "pointy" or "flat"');
+
+  return { id: root['id'], name: root['name'], mileposts, ...(layout === 'flat' ? { layout } : {}) };
 }
 
 /** Serialize an engine Board back into a .lrmap document. */
@@ -99,6 +104,7 @@ export function serializeBoard(
     name: board.name,
     ...(meta?.license ? { license: meta.license } : {}),
     ...(meta?.attribution ? { attribution: meta.attribution } : {}),
+    ...(board.layout === 'flat' ? { layout: 'flat' as const } : {}),
     mileposts: board.mileposts.map((m) => ({
       q: m.coord.q,
       r: m.coord.r,

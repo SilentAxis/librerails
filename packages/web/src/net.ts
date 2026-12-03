@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The LibreRails contributors
+
+/**
+ * The connection to the game server: one WebSocket that reconnects on its own
+ * (phones drop sockets whenever the app is backgrounded or the screen sleeps)
+ * and rejoins every seat this browser holds.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Action, GameState } from '@librerails/core';
+// Type-only: erased at build time, so no server code reaches the browser.
+import type { RoomView, ServerMessage } from '../../server/src/protocol';
+
+export type ConnStatus = 'connecting' | 'connected' | 'reconnecting';
+
+export interface ChatLine {
+  readonly from: string;
+  readonly text: string;
+}
+
+export interface GameConnection {
+  readonly status: ConnStatus;
+  readonly roomId: string | null;
+  readonly room: RoomView | null;
+  readonly game: GameState | null;
+  /** Seats this browser holds in the current room. */
+  readonly seats: readonly string[];
+  readonly error: string | null;
+  readonly chat: readonly ChatLine[];
+  createRoom(mapId: string, firstName: string): void;
+  joinRoom(roomId: string, name: string): void;
+  leaveSeat(seat: string): void;
+  startGame(): void;
+  intent(action: Action): void;
+  say(seat: string, text: string): void;
+  leaveRoom(): void;
+  clearError(): void;
+}
+
+/* ---- Seat tokens: seat id → token, per room, in localStorage. ---- */
+
+const tokensKey = (roomId: string): string => `librerails:seats:${roomId}`;
+
+function loadTokens(roomId: string): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(tokensKey(roomId)) ?? '{}') as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function saveToken(roomId: string, seat: string, token: string): void {
+  localStorage.setItem(tokensKey(roomId), JSON.stringify({ ...loadTokens(roomId), [seat]: token }));
+}
+
+function dropToken(roomId: string, seat: string): void {
+  const t = loadTokens(roomId);
+  delete t[seat];
+  localStorage.setItem(tokensKey(roomId), JSON.stringify(t));
+}
+
+function dropTokens(roomId: string): void {
+  localStorage.removeItem(tokensKey(roomId));
+}
+
+export const roomFromUrl = (): string | null => {
+  const h = location.hash.replace(/^#\/?/, '').toUpperCase();
+  return /^[A-Z0-9]{6}$/.test(h) ? h : null;
+};
+
+function setUrlRoom(roomId: string | null): void {
+  history.replaceState(null, '', roomId ? `#${roomId}` : location.pathname);
+}
+
+export function useGameConnection(): GameConnection {
+  const [status, setStatus] = useState<ConnStatus>('connecting');
+  const [roomId, setRoomId] = useState<string | null>(roomFromUrl);
+  const [room, setRoom] = useState<RoomView | null>(null);
+  const [game, setGame] = useState<GameState | null>(null);
+  const [seats, setSeats] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [chat, setChat] = useState<ChatLine[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const roomRef = useRef<string | null>(roomId);
+  /** Names to seat once a room this page asked for is created. */
+  const pendingNames = useRef<string[]>([]);
+  const outbox = useRef<string[]>([]);
+
+  const send = useCallback((msg: unknown) => {
+    const data = JSON.stringify(msg);
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
+    else outbox.current.push(data);
+  }, []);
+
+  const enterRoom = useCallback((id: string | null) => {
+    roomRef.current = id;
+    setRoomId(id);
+    setUrlRoom(id);
+    setRoom(null);
+    setGame(null);
+    setSeats([]);
+    setChat([]);
+  }, []);
+
+  useEffect(() => {
+    let closed = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Reclaim our seats in a room, or show its lobby if we hold none. */
+    const rejoin = (id: string): void => {
+      const ws = wsRef.current;
+      const tokens = Object.values(loadTokens(id));
+      setSeats([]);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        for (const token of tokens) ws.send(JSON.stringify({ type: 'JoinRoom', roomId: id, token }));
+      }
+      if (tokens.length > 0) return;
+      // Visiting an invite link: show the lobby without a seat yet.
+      void fetch(`/api/rooms/${id}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error('no such room'))))
+        .then((v: RoomView) => roomRef.current === id && setRoom(v))
+        .catch(() => {
+          if (roomRef.current === id) {
+            setError(`Room ${id} does not exist.`);
+            enterRoom(null);
+          }
+        });
+    };
+
+    // Opening an invite link in a tab that is already on LibreRails only
+    // changes the hash: follow it to the new room.
+    const onHash = (): void => {
+      const id = roomFromUrl();
+      if (id === roomRef.current) return;
+      enterRoom(id);
+      if (id) rejoin(id);
+    };
+
+    const connect = (): void => {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        attempt = 0;
+        setStatus('connected');
+      };
+
+      ws.onmessage = (ev) => {
+        let msg: ServerMessage;
+        try {
+          msg = JSON.parse(String(ev.data)) as ServerMessage;
+        } catch {
+          return;
+        }
+        switch (msg.type) {
+          case 'Hello':
+            // (Re)join every seat we hold, then flush anything queued offline.
+            if (roomRef.current) rejoin(roomRef.current);
+            for (const data of outbox.current.splice(0)) ws.send(data);
+            break;
+          case 'RoomCreated':
+            enterRoom(msg.roomId);
+            for (const name of pendingNames.current.splice(0)) {
+              ws.send(JSON.stringify({ type: 'JoinRoom', roomId: msg.roomId, name }));
+            }
+            break;
+          case 'Joined':
+            if (msg.roomId !== roomRef.current) break;
+            saveToken(msg.roomId, msg.seat, msg.token);
+            setSeats((s) => (s.includes(msg.seat) ? s : [...s, msg.seat]));
+            break;
+          case 'RoomState':
+            if (msg.room.id === roomRef.current) setRoom(msg.room);
+            break;
+          case 'StateSync':
+            if (msg.roomId === roomRef.current) {
+              setGame(msg.state);
+              setError(null);
+            }
+            break;
+          case 'Chat':
+            if (msg.roomId === roomRef.current) setChat((c) => [...c.slice(-99), { from: msg.from, text: msg.text }]);
+            break;
+          case 'Error':
+            if (msg.error === 'no such room' && roomRef.current) {
+              dropTokens(roomRef.current);
+              setError(`Room ${roomRef.current} no longer exists.`);
+              enterRoom(null);
+              break;
+            }
+            setError(msg.error);
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        if (closed) return;
+        setStatus('reconnecting');
+        const delay = Math.min(10_000, 500 * 2 ** attempt++);
+        timer = setTimeout(connect, delay);
+      };
+    };
+
+    // Reconnect straight away when a phone comes back to the foreground.
+    const onVisible = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        clearTimeout(timer);
+        attempt = 0;
+        connect();
+      }
+    };
+
+    connect();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onVisible);
+      window.removeEventListener('hashchange', onHash);
+      wsRef.current?.close();
+    };
+  }, [enterRoom]);
+
+  return useMemo<GameConnection>(
+    () => ({
+      status,
+      roomId,
+      room,
+      game,
+      seats,
+      error,
+      chat,
+      createRoom(mapId, firstName) {
+        pendingNames.current = [firstName];
+        send({ type: 'CreateRoom', mapId });
+      },
+      joinRoom(id, name) {
+        if (id !== roomRef.current) enterRoom(id);
+        send({ type: 'JoinRoom', roomId: id, name });
+      },
+      leaveSeat(seat) {
+        if (roomRef.current) {
+          send({ type: 'LeaveSeat', roomId: roomRef.current, seat });
+          dropToken(roomRef.current, seat);
+        }
+        setSeats((s) => s.filter((x) => x !== seat));
+      },
+      startGame() {
+        if (roomRef.current) send({ type: 'StartGame', roomId: roomRef.current });
+      },
+      intent(action) {
+        if (roomRef.current) send({ type: 'Intent', roomId: roomRef.current, action });
+      },
+      say(seat, text) {
+        if (roomRef.current) send({ type: 'Chat', roomId: roomRef.current, seat, text });
+      },
+      leaveRoom() {
+        enterRoom(null);
+      },
+      clearError() {
+        setError(null);
+      },
+    }),
+    [status, roomId, room, game, seats, error, chat, send, enterRoom],
+  );
+}

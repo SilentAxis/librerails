@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The LibreRails contributors
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { asPlayerId, milepostAt, reduce, sameCoord } from '@librerails/core';
+import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
+import { Board, type PlanMode } from './Board';
+import { BoardIndex } from './geometry';
+import type { GameConnection } from './net';
+import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute } from './planner';
+
+type Tab = 'turn' | 'contracts' | 'players' | 'chat';
+
+/** Would the engine accept this action right now? */
+const allowed = (game: GameState, action: Action): boolean => reduce(game, action).ok;
+
+export function Game({ conn, game }: { conn: GameConnection; game: GameState }) {
+  const index = useMemo(() => new BoardIndex(game.board), [game.board]);
+  const active = game.players[game.turn.player]!;
+  const myTurn = conn.seats.includes(active.id);
+  // Hot-seat: the controls follow whichever held seat is on turn.
+  const me: PlayerId | null = myTurn ? active.id : (conn.seats[0] as PlayerId | undefined) ?? null;
+  const mePlayer = game.players.find((p) => p.id === me) ?? null;
+
+  const phase = game.turn.phase;
+  const mode: PlanMode = !myTurn ? 'view' : phase === 'build' ? 'build' : phase === 'move' ? 'move' : 'view';
+
+  const [plan, setPlan] = useState<Coord[]>([]);
+  const [tab, setTab] = useState<Tab>('turn');
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  // A new phase or turn starts with a clean plan.
+  useEffect(() => setPlan([]), [game.turn.player, game.turn.phase]);
+
+  const trackPreview = useMemo(
+    () => (mode === 'build' && me && plan.length > 1 ? previewTrack(game, me, plan) : null),
+    [mode, me, plan, game],
+  );
+  const movePreview = useMemo(
+    () => (mode === 'move' && me && plan.length > 0 ? previewMove(game, me, plan) : null),
+    [mode, me, plan, game],
+  );
+
+  const trainAt = mePlayer?.train.at ?? null;
+
+  const onPlanPoint = useCallback(
+    (c: Coord, kind: 'start' | 'extend') => {
+      if (!me) return;
+      if (mode === 'build') {
+        const bridge = (a: Coord, b: Coord) => suggestBuildRoute(game, me, a, b);
+        setPlan((p) => {
+          if (kind === 'start') {
+            const end = p[p.length - 1];
+            return end && sameCoord(end, c) ? p : [c];
+          }
+          return extendPath(p, c, bridge);
+        });
+      } else if (mode === 'move') {
+        const bridge = (a: Coord, b: Coord) => suggestMoveRoute(game, me, a, b);
+        setPlan((p) => {
+          if (!trainAt) {
+            // Placing the train: the plan starts at the city you pick.
+            return kind === 'start' || p.length === 0 ? [c] : extendPath(p, c, bridge);
+          }
+          const base = p.length > 0 ? p : [trainAt];
+          if (kind === 'start' && !sameCoord(c, base[base.length - 1]!)) {
+            return extendPath([trainAt], c, bridge);
+          }
+          return extendPath(base, c, bridge);
+        });
+      }
+    },
+    [me, mode, game, trainAt],
+  );
+
+  const undo = useCallback(() => setPlan((p) => p.slice(0, -1)), []);
+  const clear = useCallback(() => setPlan([]), []);
+
+  const canCommit =
+    (mode === 'build' && !!trackPreview?.ok && trackPreview.actions.length > 0) ||
+    (mode === 'move' && !!movePreview?.ok && !!movePreview.action && plan.length > (trainAt ? 1 : 0));
+
+  const commit = useCallback(() => {
+    if (mode === 'build' && trackPreview?.ok) trackPreview.actions.forEach((a) => conn.intent(a));
+    if (mode === 'move' && movePreview?.ok && movePreview.action) conn.intent(movePreview.action);
+    setPlan([]);
+  }, [mode, trackPreview, movePreview, conn]);
+
+  const endPhase = useCallback(() => {
+    if (me) conn.intent({ type: 'END_PHASE', player: me });
+  }, [me, conn]);
+
+  // Keyboard shortcuts (ignored while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'Escape') clear();
+      else if (e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && e.key === 'z')) {
+        e.preventDefault();
+        undo();
+      } else if (e.key === 'Enter' && canCommit) commit();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clear, undo, commit, canCommit]);
+
+  const winner = game.winner ? game.players.find((p) => p.id === game.winner) : undefined;
+
+  return (
+    <div className={`game${sheetOpen ? ' sheet-open' : ''}`}>
+      <div className="board-area">
+        <Board
+          game={game}
+          index={index}
+          mode={mode}
+          me={me}
+          plan={plan}
+          trackPreview={trackPreview}
+          movePreview={movePreview}
+          onPlanPoint={onPlanPoint}
+        />
+        <ActionBar
+          game={game}
+          active={active}
+          myTurn={myTurn}
+          mode={mode}
+          planLength={plan.length}
+          trackPreview={trackPreview}
+          movePreview={movePreview}
+          trainPlaced={!!trainAt}
+          canCommit={canCommit}
+          onUndo={undo}
+          onClear={clear}
+          onCommit={commit}
+          onEndPhase={endPhase}
+        />
+        {conn.error && (
+          <div className="toast" role="alert" onClick={conn.clearError}>
+            {conn.error}
+          </div>
+        )}
+        {winner && (
+          <div className="winner" role="status">
+            <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+          </div>
+        )}
+      </div>
+
+      <aside className="panel">
+        <button
+          type="button"
+          className="sheet-handle"
+          aria-expanded={sheetOpen}
+          aria-label={sheetOpen ? 'Collapse panel' : 'Expand panel'}
+          onClick={() => setSheetOpen((o) => !o)}
+        >
+          <span />
+        </button>
+        <nav className="tabs" role="tablist">
+          {(['turn', 'contracts', 'players', 'chat'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              className={tab === t ? 'tab active' : 'tab'}
+              onClick={() => {
+                setTab(t);
+                setSheetOpen(true);
+              }}
+            >
+              {t === 'turn' ? 'Train' : t[0]!.toUpperCase() + t.slice(1)}
+              {t === 'chat' && conn.chat.length > 0 && <span className="count">{conn.chat.length}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="panel-body">
+          {tab === 'turn' && <TrainPanel conn={conn} game={game} me={mePlayer} myTurn={myTurn} />}
+          {tab === 'contracts' && <Contracts game={game} me={mePlayer} />}
+          {tab === 'players' && <Players game={game} conn={conn} />}
+          {tab === 'chat' && <Chat conn={conn} game={game} me={me} />}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function ActionBar(props: {
+  game: GameState;
+  active: Player;
+  myTurn: boolean;
+  mode: PlanMode;
+  planLength: number;
+  trackPreview: ReturnType<typeof previewTrack> | null;
+  movePreview: ReturnType<typeof previewMove> | null;
+  trainPlaced: boolean;
+  canCommit: boolean;
+  onUndo: () => void;
+  onClear: () => void;
+  onCommit: () => void;
+  onEndPhase: () => void;
+}) {
+  const { game, active, myTurn, mode, trackPreview, movePreview } = props;
+  const budget = game.ruleset.buildBudgetPerTurn;
+  const spent = game.turn.spentThisTurn;
+  const tier = game.ruleset.trainTiers[active.train.tier];
+  const speed = tier?.speed ?? 0;
+
+  let status: string;
+  let tone: 'ok' | 'bad' | '' = '';
+  if (!myTurn) {
+    status = `Waiting for ${active.name}…`;
+  } else if (mode === 'build') {
+    if (trackPreview) {
+      status = trackPreview.ok
+        ? `Build ${trackPreview.actions.length} segment${trackPreview.actions.length === 1 ? '' : 's'} for $${trackPreview.total}`
+        : trackPreview.error!;
+      tone = trackPreview.ok ? 'ok' : 'bad';
+    } else {
+      status = props.planLength === 1 ? 'Now tap or drag to where the track should go' : 'Drag from a city or your track to plan';
+    }
+  } else if (mode === 'move') {
+    if (movePreview && props.planLength > (props.trainPlaced ? 1 : 0)) {
+      status = movePreview.ok
+        ? props.trainPlaced
+          ? `Move ${movePreview.steps} · ${movePreview.remaining} left`
+          : 'Place your train here'
+        : movePreview.error!;
+      tone = movePreview.ok ? 'ok' : 'bad';
+    } else {
+      status = props.trainPlaced ? 'Drag from your train along your track' : 'Tap a city to place your train';
+    }
+  } else {
+    status = 'Load or deliver cargo in the Train tab';
+  }
+
+  const meter =
+    game.turn.phase === 'build'
+      ? { label: 'Budget', value: budget - spent - (trackPreview?.ok ? trackPreview.total : 0), max: budget }
+      : game.turn.phase === 'move'
+        ? { label: 'Moves', value: speed - game.turn.movedThisTurn - (movePreview?.ok ? movePreview.steps : 0), max: speed }
+        : null;
+
+  return (
+    <div className="action-bar">
+      <div className="ab-top">
+        <span className="swatch" style={{ background: active.color }} />
+        <span className="ab-who">{active.name}</span>
+        <span className="phase">{game.turn.phase}</span>
+        {meter && (
+          <span className="meter" title={`${meter.label}: ${meter.value} of ${meter.max}`}>
+            <span className="meter-fill" style={{ width: `${Math.max(0, (meter.value / Math.max(1, meter.max)) * 100)}%` }} />
+            <span className="meter-text">
+              {meter.label} {meter.value}/{meter.max}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className={`ab-status ${tone}`} aria-live="polite">
+        {status}
+      </div>
+      {myTurn && (
+        <div className="ab-buttons">
+          {mode !== 'view' && (
+            <>
+              <button type="button" className="ghost" onClick={props.onUndo} disabled={props.planLength === 0} aria-label="Undo last point">
+                Undo
+              </button>
+              <button type="button" className="ghost" onClick={props.onClear} disabled={props.planLength === 0}>
+                Clear
+              </button>
+              <button type="button" onClick={props.onCommit} disabled={!props.canCommit}>
+                {mode === 'build' ? 'Build' : props.trainPlaced ? 'Move' : 'Place'}
+              </button>
+            </>
+          )}
+          <button type="button" className="secondary" onClick={props.onEndPhase}>
+            {game.turn.phase === 'end' ? 'End turn' : 'Next phase'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TrainPanel({
+  conn,
+  game,
+  me,
+  myTurn,
+}: {
+  conn: GameConnection;
+  game: GameState;
+  me: Player | null;
+  myTurn: boolean;
+}) {
+  if (!me) return <p className="muted">You are watching this game.</p>;
+  const tiers = game.ruleset.trainTiers;
+  const tier = tiers[me.train.tier]!;
+  const at = me.train.at;
+  const city = at ? milepostAt(game.board, at)?.city : undefined;
+  const phase = game.turn.phase;
+
+  const deliveries = city
+    ? me.hand.flatMap((card) =>
+        card.offers
+          .filter((o) => o.city === city.name && me.train.load.includes(o.commodity))
+          .map((o) => ({ card, offer: o })),
+      )
+    : [];
+
+  return (
+    <div className="stack">
+      <div className="stat-grid">
+        <div>
+          <div className="muted">Cash</div>
+          <div className="big">${me.cash}</div>
+        </div>
+        <div>
+          <div className="muted">Train</div>
+          <div className="big">{tier.name}</div>
+        </div>
+        <div>
+          <div className="muted">Speed</div>
+          <div>{tier.speed}</div>
+        </div>
+        <div>
+          <div className="muted">Capacity</div>
+          <div>
+            {me.train.load.length}/{tier.capacity}
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="muted">At</div>
+        <div>{city ? city.name : at ? 'open track' : 'not placed yet'}</div>
+      </div>
+      <div>
+        <div className="muted">Cargo</div>
+        <div className="chips">
+          {me.train.load.length === 0 && <span className="muted">empty</span>}
+          {me.train.load.map((c, i) => (
+            <span key={i} className="chip">
+              {c}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {myTurn && phase === 'transfer' && city && (
+        <div className="stack">
+          <h4>At {city.name}</h4>
+          <div className="chips">
+            {city.produces.map((commodity) => {
+              const a: Action = { type: 'LOAD', player: me.id, commodity };
+              return (
+                <button key={commodity} type="button" disabled={!allowed(game, a)} onClick={() => conn.intent(a)}>
+                  Load {commodity}
+                </button>
+              );
+            })}
+          </div>
+          {deliveries.map(({ card, offer }) => {
+            const a: Action = { type: 'UNLOAD', player: me.id, commodity: offer.commodity, cardId: card.id };
+            return (
+              <button key={`${card.id}-${offer.commodity}`} type="button" disabled={!allowed(game, a)} onClick={() => conn.intent(a)}>
+                Deliver {offer.commodity} for ${offer.payout}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {myTurn && phase === 'build' && (
+        <div className="stack">
+          <h4>Upgrade</h4>
+          {tiers.map((t, i) => {
+            if (i === me.train.tier) return null;
+            const a: Action = { type: 'UPGRADE_TRAIN', player: me.id, tier: i };
+            return (
+              <button key={t.name} type="button" className="secondary" disabled={!allowed(game, a)} onClick={() => conn.intent(a)}>
+                {t.name} · speed {t.speed}, cap {t.capacity} · ${t.upgradeCost}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Contracts({ game, me }: { game: GameState; me: Player | null }) {
+  if (!me) return <p className="muted">You are watching this game.</p>;
+  return (
+    <div className="stack">
+      {me.hand.length === 0 && <p className="muted">No contracts.</p>}
+      {me.hand.map((card) => (
+        <div key={card.id} className="contract">
+          {card.offers.map((o, i) => {
+            const carrying = me.train.load.includes(o.commodity);
+            return (
+              <div key={i} className={`offer${carrying ? ' carrying' : ''}`}>
+                <span className="commodity">{o.commodity}</span>
+                <span className="arrow">→</span>
+                <span className="grow">{o.city}</span>
+                <span className="payout">${o.payout}</span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <p className="hint">Each card is one contract: deliver any one of its offers. Offers for cargo you carry are highlighted.</p>
+      <p className="hint">Deck: {game.demandDeck.length} cards left.</p>
+    </div>
+  );
+}
+
+function Players({ game, conn }: { game: GameState; conn: GameConnection }) {
+  const connected = new Map(conn.room?.seats.map((s) => [s.id, s.connected]) ?? []);
+  return (
+    <div className="stack">
+      {game.players.map((p, i) => (
+        <div key={p.id} className={`player${i === game.turn.player ? ' active' : ''}`}>
+          <div className="name">
+            <span className="swatch" style={{ background: p.color }} />
+            <span className="grow">{p.name}</span>
+            {conn.seats.includes(p.id) && <span className="badge mine">you</span>}
+            <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />
+          </div>
+          <div className="stats">
+            ${p.cash} · {game.ruleset.trainTiers[p.train.tier]?.name} · {p.hand.length} contracts
+          </div>
+        </div>
+      ))}
+      <p className="hint">
+        Win: connect {game.ruleset.greatCitiesToWin} great cities and reach ${game.ruleset.wealthGoal}.
+      </p>
+    </div>
+  );
+}
+
+function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: PlayerId | null }) {
+  const [text, setText] = useState('');
+  const nameOf = (id: string) => game.players.find((p) => p.id === asPlayerId(id))?.name ?? id;
+  return (
+    <div className="chat">
+      <div className="chat-log">
+        {conn.chat.length === 0 && <p className="muted">No messages yet.</p>}
+        {conn.chat.map((l, i) => (
+          <div key={i}>
+            <b>{nameOf(l.from)}:</b> {l.text}
+          </div>
+        ))}
+      </div>
+      {me && (
+        <form
+          className="row-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim()) {
+              conn.say(me, text.trim());
+              setText('');
+            }
+          }}
+        >
+          <input value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder="Message" enterKeyHint="send" />
+          <button type="submit" disabled={!text.trim()}>
+            Send
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}

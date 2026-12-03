@@ -3,39 +3,56 @@
 Milestones are ordered by dependency, not date. Each should land as its own PR
 with tests.
 
-## M0 — Scaffold ✅ (this PR)
+## M0 — Scaffold ✅
 - Monorepo, licensing (AGPL + CC-BY-SA), IP policy, Docker, CI-ready structure.
 - Empty-but-coherent `core` / `mapfmt` / `server` / `web` packages that build.
 
-## M1 — Core domain model
+## M1 — Core domain model ✅
 - Full type model: board (mileposts, terrain, cities), track, players, trains,
   cargo, demand cards, turn phases.
 - Map format (`.lrmap`) v1 + loader/validator in `mapfmt`.
 - A tiny original built-in map for testing.
 
-## M2 — Rules engine
+## M2 — Rules engine ✅
 - Reducer + action validation: build track (terrain costs), move train
   (speed/limits), load/unload, fulfill demand (payouts, redraw), bank/economy.
 - Win conditions (connect N major cities + wealth threshold).
 - Seeded RNG; deterministic replay; comprehensive unit tests.
 
-## M3 — Server + hot-seat play
+## M3 — Server + hot-seat play ✅
 - WebSocket transport, room/lobby, authoritative turn loop.
 - One game, multiple clients; reconnection; file-snapshot persistence.
+- Hot-seat: one connection may hold several seats.
+- Not yet: cleanup of abandoned rooms, per-connection rate limits, spectators,
+  turn timers (see M4/M6).
 
-## M4 — Web client (the UX leap)
-- Board rendering (Canvas/WebGL), smooth pan/zoom.
-- Track-drawing interaction that is genuinely better than the original:
-  drag-to-plan routes, cost preview, undo, snap-to-milepost.
-- HUD: hand of demand cards, train status, bank, turn timer.
-- Online multiplayer end-to-end.
+## M4 — Web client (the UX leap) 🚧
+- ✅ Board rendering (Canvas), smooth pan/zoom: drag, wheel, trackpad and
+  two-finger pinch.
+- ✅ Track drawing: drag-to-plan or tap-tap with automatic cheapest routing,
+  live cost preview computed by the engine itself, undo/clear,
+  snap-to-milepost.
+- ✅ Train moves planned the same way along your own track.
+- ✅ HUD: contracts, train status, cash, load/deliver, upgrades, players, chat.
+- ✅ Lobby: create/join by code, invite link (share sheet on phones),
+  hot-seat players, host start; auto-reconnect.
+- ✅ Phones and tablets: touch-first input, bottom-sheet panel under 900px,
+  44px tap targets, safe areas.
+- ✅ Online multiplayer end-to-end.
+- Still to do: turn timer (needs server support), undo of *built* track
+  (needs an engine rule), animations, keyboard-only board navigation.
 
-## M5 — Map importer (interoperability)
-- Reverse-engineer the owned source format (data structures only) and implement a
-  converter to `.lrmap`. Ships no content; user supplies files.
-  (Groundwork can begin early while tools/knowledge are available.)
-- Import UI with validation and a clear "this file is yours / not redistributed"
-  notice.
+## M5 — Map importer (interoperability) 🚧
+- ✅ Format notes for legacy `.ebm` maps, structure only:
+  [`docs/formats/legacy-crayon-rail.md`](formats/legacy-crayon-rail.md).
+- ✅ Converter to `.lrmap` (mileposts, terrain, cities, goods) with per-file
+  warnings; flat-top hex layout so imported maps keep their shape.
+- ✅ `npm run import-map -- <file>` writes to the git-ignored `imports/`; the
+  server lists those maps as "imported, your file" with an ownership notice.
+- Still to do: confirm the inferred `H` terrain code; water crossings (rivers,
+  lakes, coastlines) once the engine supports edge costs; optionally import
+  the map's demand cards and rule parameters; in-browser import for
+  self-hosted servers.
 
 ## M6 — Content + polish
 - Several original, CC-BY-SA maps.
