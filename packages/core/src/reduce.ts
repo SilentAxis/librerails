@@ -4,7 +4,7 @@
 import type { Action } from './actions.js';
 import type { GameState, Player, PlayerId, TrackSegment, TurnPhase } from './types.js';
 import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid.js';
-import { terrainBuildCost } from './ruleset.js';
+import { isTrainUpgrade, terrainBuildCost, trainUpgradeCost } from './ruleset.js';
 import { bridgeCost } from './crossings.js';
 
 export type ReduceResult =
@@ -186,8 +186,13 @@ function upgradeTrain(
   const target = state.ruleset.trainTiers[action.tier];
   if (!target) return err('invalid train tier');
   if (action.tier === actor.train.tier) return err('train is already that tier');
+  const current = state.ruleset.trainTiers[actor.train.tier];
+  if (!current) return err('invalid train tier');
+  if (!isTrainUpgrade(current, target)) {
+    return err(`${current.name} can only be upgraded to a train that is faster or carries more, and gives up neither`);
+  }
 
-  const cost = target.upgradeCost;
+  const cost = trainUpgradeCost(current, target);
   if (state.turn.spentThisTurn + cost > state.ruleset.buildBudgetPerTurn) {
     return err('upgrading would exceed your build budget for this turn');
   }

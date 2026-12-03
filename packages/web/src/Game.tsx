@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { asPlayerId, milepostAt, reduce, sameCoord } from '@librerails/core';
+import { asPlayerId, isTrainUpgrade, milepostAt, reduce, sameCoord, trainUpgradeCost } from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type PlanMode } from './Board';
 import { BoardIndex } from './geometry';
@@ -439,12 +439,13 @@ function TrainPanel({
       {myTurn && phase === 'build' && (
         <div className="stack">
           <h4>Upgrade</h4>
+          {tiers.every((t) => !isTrainUpgrade(tier, t)) && <p className="muted">Your train is the best there is.</p>}
           {tiers.map((t, i) => {
-            if (i === me.train.tier) return null;
+            if (!isTrainUpgrade(tier, t)) return null;
             const a: Action = { type: 'UPGRADE_TRAIN', player: me.id, tier: i };
             return (
               <button key={t.name} type="button" className="secondary" disabled={!allowed(game, a)} onClick={() => conn.intent(a)}>
-                {t.name} · speed {t.speed}, cap {t.capacity} · ${t.upgradeCost}
+                {t.name} · speed {t.speed}, cap {t.capacity} · ${trainUpgradeCost(tier, t)}
               </button>
             );
           })}

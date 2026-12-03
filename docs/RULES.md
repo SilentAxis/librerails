@@ -37,6 +37,10 @@ Each turn has ordered phases:
    terrain cost of each milepost reached. A segment that crosses a river
    needs a **bridge**, which adds a surcharge (default: $2). Optionally spend
    to **upgrade your train** (faster, or larger capacity).
+   An upgrade must never make the train slower or smaller: Freight (speed 9,
+   2 loads) can become Fast Freight (12, 2) or Heavy Freight (9, 3), and
+   either of those can only become Superfreight (12, 3). An upgrade costs the
+   difference in price between the two trains ($20 a step by default).
 2. **Move.** Move your train along track you own (or pay to use track owned by
    others, if that rule is enabled) up to your train's **speed** in mileposts.
    You may stop at any city on the way to load, deliver or drop cargo, then

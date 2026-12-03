@@ -254,6 +254,18 @@ describe('UPGRADE_TRAIN', () => {
     expect(r.ok).toBe(false); // tier 3 costs 40 > budget 20
   });
 
+  it('only upgrades to a better train: Fast Freight can become Superfreight, not Heavy Freight', () => {
+    const fast = state({ players: [player({ train: { tier: 1, at: null, load: [] } })], turn: build });
+    expect(reduce(fast, { type: 'UPGRADE_TRAIN', player: P1, tier: 2 }).ok).toBe(false); // Heavy: slower
+    expect(reduce(fast, { type: 'UPGRADE_TRAIN', player: P1, tier: 0 }).ok).toBe(false); // back to Freight
+    const r = reduce(fast, { type: 'UPGRADE_TRAIN', player: P1, tier: 3 });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.state.players[0]!.train.tier).toBe(3);
+      expect(r.state.players[0]!.cash).toBe(30); // pays the $20 difference, within one turn's budget
+    }
+  });
+
   it('rejects upgrading outside the build phase', () => {
     const r = reduce(state(), { type: 'UPGRADE_TRAIN', player: P1, tier: 1 });
     expect(r.ok).toBe(false);

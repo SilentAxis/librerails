@@ -22,6 +22,7 @@
 import type { Action } from './actions.js';
 import { coordKey, neighbors, segmentKey } from './grid.js';
 import { bridgeCost } from './crossings.js';
+import { trainUpgradeCost } from './ruleset.js';
 import { reduce } from './reduce.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
 
@@ -392,7 +393,7 @@ function buildPhase(v: View, plan: Plan | null): Action | null {
       const tier = rules.trainTiers[t]!;
       if (t === me.train.tier || !current) continue;
       const better = tier.speed >= current.speed && tier.capacity >= current.capacity && (tier.speed > current.speed || tier.capacity > current.capacity);
-      if (!better || me.cash - tier.upgradeCost < RESERVE) continue;
+      if (!better || me.cash - trainUpgradeCost(current, tier) < RESERVE) continue;
       const a: Action = { type: 'UPGRADE_TRAIN', player: me.id, tier: t };
       if (legal(state, a)) return a;
     }
