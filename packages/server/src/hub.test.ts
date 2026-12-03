@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadBuiltinBoard } from '@librerails/mapfmt';
 import { Hub, type Conn } from './hub.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
 import { MemorySnapshotStore } from './store.js';
-import { MAX_SEATS } from './room.js';
+import { deckSizeFor, MAX_SEATS, Room } from './room.js';
+import { asPlayerId } from '@librerails/core';
 
 class FakeConn implements Conn {
   readonly inbox: ServerMessage[] = [];
@@ -25,8 +26,8 @@ class FakeConn implements Conn {
   }
 }
 
-function setup(store = new MemorySnapshotStore()) {
-  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42 });
+function setup(store = new MemorySnapshotStore(), botDelayMs = 400) {
+  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42, botDelayMs });
   const conn = (): FakeConn => {
     const c = new FakeConn();
     hub.connect(c);
@@ -139,7 +140,7 @@ describe('Hub: play', () => {
     send(a, {
       type: 'Intent',
       roomId,
-      action: { type: 'BUILD_TRACK', player: 'p1', a: { q: 0, r: 0 }, b: { q: 1, r: 0 } },
+      action: { type: 'BUILD_TRACK', player: 'p1' as never, a: { q: 0, r: 0 }, b: { q: 1, r: 0 } },
     });
     expect(a.last('Error')).toBeUndefined();
     const st = b.last('StateSync')!.state;
@@ -162,7 +163,7 @@ describe('Hub: play', () => {
 
   it('survives malformed actions without crashing', () => {
     const { a, send, roomId } = started();
-    send(a, { type: 'Intent', roomId, action: { type: 'BUILD_TRACK', player: 'p1' } });
+    send(a, { type: 'Intent', roomId, action: { type: 'BUILD_TRACK', player: 'p1' } } as Record<string, unknown>);
     expect(a.last('Error')).toBeDefined();
   });
 
@@ -226,5 +227,211 @@ describe('Hub: play', () => {
     const st = c.last('StateSync')!.state;
     expect(st.turn.phase).toBe('move');
     expect(hub2.getRoom(s.roomId)!.snapshot().log).toHaveLength(1);
+  });
+});
+
+describe('Hub: computer players and quitting', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Ada (host) and a computer player, or Ada and Bob. */
+  function room(withBot: boolean) {
+    const s = setup(new MemorySnapshotStore(), 10);
+    const a = s.conn();
+    const roomId = s.createRoom(a);
+    const ja = s.join(a, roomId, 'Ada');
+    const b = s.conn();
+    let jb: ReturnType<typeof s.join> | undefined;
+    if (withBot) s.send(a, { type: 'AddBot', roomId });
+    else jb = s.join(b, roomId, 'Bob');
+    return { ...s, a, b, roomId, ja, jb };
+  }
+
+  it('lets only the host add and remove computer players, in the lobby', () => {
+    const { a, b, send, join, roomId } = room(true);
+    const view = a.last('RoomState')!.room;
+    expect(view.seats.map((x) => [x.name, x.bot, x.connected])).toEqual([
+      ['Ada', false, true],
+      ['Computer 1', true, true],
+    ]);
+    join(b, roomId, 'Bob');
+    send(b, { type: 'AddBot', roomId });
+    expect(b.last('Error')?.error).toMatch(/only the host/);
+    send(b, { type: 'RemoveBot', roomId, seat: 'p2' });
+    expect(b.last('Error')?.error).toMatch(/only the host/);
+    send(a, { type: 'RemoveBot', roomId, seat: 'p3' });
+    expect(a.last('Error')?.error).toMatch(/not a computer/);
+    send(a, { type: 'RemoveBot', roomId, seat: 'p2' });
+    expect(a.last('RoomState')!.room.seats.map((x) => x.name)).toEqual(['Ada', 'Bob']);
+  });
+
+  it('plays the computer seat’s turn and hands back to the person', () => {
+    const { a, send, roomId, hub } = room(true);
+    send(a, { type: 'StartGame', roomId, seed: 3 });
+    for (let i = 0; i < 4; i++) send(a, endPhase(roomId, 'p1'));
+    expect(hub.getRoom(roomId)!.game!.turn.player).toBe(1);
+
+    vi.runAllTimers();
+    const st = a.last('StateSync')!.state;
+    expect(st.turn).toMatchObject({ player: 0, phase: 'build' });
+    expect(st.track.some((t) => t.owner === 'p2')).toBe(true);
+    expect(a.last('Error')).toBeUndefined();
+  });
+
+  it('carries on with a computer turn after a restart', async () => {
+    const s = room(true);
+    s.send(s.a, { type: 'StartGame', roomId: s.roomId, seed: 3 });
+    for (let i = 0; i < 4; i++) s.send(s.a, endPhase(s.roomId, 'p1'));
+    s.hub.close();
+    await Promise.resolve();
+
+    const hub2 = new Hub({ store: s.store, loadBoard: loadBuiltinBoard, botDelayMs: 10 });
+    await hub2.init();
+    vi.runAllTimers();
+    expect(hub2.getRoom(s.roomId)!.game!.turn.player).toBe(0);
+  });
+
+  it('quitting hands the seat to the computer and voids its token', () => {
+    const { a, b, conn, send, roomId, jb, hub } = room(false);
+    send(a, { type: 'StartGame', roomId, seed: 3 });
+    send(b, { type: 'QuitGame', roomId });
+    const view = a.last('RoomState')!.room;
+    expect(view.seats.find((x) => x.id === 'p2')).toMatchObject({ name: 'Bob', bot: true });
+    expect(view.status).toBe('playing');
+
+    const b2 = conn();
+    send(b2, { type: 'JoinRoom', roomId, token: jb!.token });
+    expect(b2.last('Error')?.error).toBe('invalid seat token');
+
+    for (let i = 0; i < 4; i++) send(a, endPhase(roomId, 'p1'));
+    vi.runAllTimers();
+    expect(hub.getRoom(roomId)!.game!.turn.player).toBe(0);
+  });
+
+  it('ends the game when the last person quits, and refuses quitting from the lobby', () => {
+    const { a, send, roomId, hub } = room(true);
+    send(a, { type: 'QuitGame', roomId });
+    expect(a.last('Error')?.error).toMatch(/not started/);
+    send(a, { type: 'StartGame', roomId });
+    send(a, { type: 'QuitGame', roomId });
+    expect(hub.getRoom(roomId)!.status).toBe('finished');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a room with only computer players without a host, so it cannot start', () => {
+    const { a, send, roomId } = room(true);
+    send(a, { type: 'LeaveSeat', roomId, seat: 'p1' });
+    expect(a.last('RoomState')!.room.host).toBeNull();
+  });
+});
+
+describe('deckSizeFor', () => {
+  it('deals two demand cards per city, never fewer than 24', () => {
+    const city = { name: 'X', size: 'small' as const, produces: [], great: false };
+    const board = (cities: number) => ({
+      id: 'b',
+      name: 'B',
+      mileposts: Array.from({ length: cities + 5 }, (_, i) => ({
+        coord: { q: i, r: 0 },
+        terrain: 'plain' as const,
+        ...(i < cities ? { city: { ...city, name: `C${i}` } } : {}),
+      })),
+    });
+    expect(deckSizeFor(board(3))).toBe(24);
+    expect(deckSizeFor(board(51))).toBe(102);
+  });
+});
+
+describe('Hub: undo', () => {
+  function started() {
+    const s = setup();
+    const a = s.conn();
+    const b = s.conn();
+    const roomId = s.createRoom(a);
+    s.join(a, roomId, 'Ada');
+    s.join(b, roomId, 'Bob');
+    s.send(a, { type: 'StartGame', roomId, seed: 9 });
+    return { ...s, a, b, roomId };
+  }
+  const build = (roomId: string): ClientMessage => ({
+    type: 'Intent',
+    roomId,
+    action: { type: 'BUILD_TRACK', player: 'p1' as never, a: { q: 0, r: 0 }, b: { q: 1, r: 0 } },
+  });
+
+  it('takes back actions one at a time, phase changes included, within the turn', () => {
+    const { a, b, send, roomId } = started();
+    expect(a.last('StateSync')!.canUndo).toBe(false);
+    const cash = a.last('StateSync')!.state.players[0]!.cash;
+    send(a, build(roomId));
+    send(a, endPhase(roomId, 'p1'));
+    expect(b.last('StateSync')).toMatchObject({ canUndo: true, state: { turn: { phase: 'move' } } });
+
+    send(a, { type: 'Undo', roomId, seat: 'p1' });
+    let st = b.last('StateSync')!;
+    expect(st.state.turn.phase).toBe('build');
+    expect(st.state.track).toHaveLength(1);
+
+    send(a, { type: 'Undo', roomId, seat: 'p1' });
+    st = b.last('StateSync')!;
+    expect(st.state.track).toHaveLength(0);
+    expect(st.state.players[0]!.cash).toBe(cash);
+    expect(st.canUndo).toBe(false);
+
+    send(a, { type: 'Undo', roomId, seat: 'p1' });
+    expect(a.last('Error')?.error).toMatch(/nothing to undo/);
+  });
+
+  it('only lets the player on turn undo, and not into the previous turn', () => {
+    const { a, b, send, roomId } = started();
+    send(a, build(roomId));
+    send(b, { type: 'Undo', roomId, seat: 'p2' });
+    expect(b.last('Error')?.error).toBe('it is not your turn');
+    send(b, { type: 'Undo', roomId, seat: 'p1' });
+    expect(b.last('Error')?.error).toBe('you do not hold that seat');
+
+    for (let i = 0; i < 4; i++) send(a, endPhase(roomId, 'p1'));
+    send(b, { type: 'Undo', roomId, seat: 'p2' });
+    expect(b.last('Error')?.error).toMatch(/nothing to undo/);
+    expect(b.last('StateSync')!.state.turn.player).toBe(1);
+  });
+
+  it('starts a fresh undo history each turn, even with one player', () => {
+    const s = setup();
+    const a = s.conn();
+    const roomId = s.createRoom(a);
+    s.join(a, roomId, 'Ada');
+    s.send(a, { type: 'StartGame', roomId });
+    for (let i = 0; i < 4; i++) s.send(a, endPhase(roomId, 'p1'));
+    expect(a.last('StateSync')).toMatchObject({ canUndo: false, state: { turn: { player: 0, phase: 'build' } } });
+    s.send(a, { type: 'Undo', roomId, seat: 'p1' });
+    expect(a.last('Error')?.error).toMatch(/nothing to undo/);
+  });
+
+  it('does not take back a delivery: it has drawn a card', () => {
+    const board = loadBuiltinBoard('demo-loop');
+    const room = Room.create('ABCDEF', 'demo-loop', new Date(0));
+    room.addSeat('Ada');
+    const game = room.start(board, 1);
+    if (!game.ok) throw new Error(game.error);
+    const east = board.mileposts.find((m) => m.city?.name === 'Eastburg')!.coord;
+    const ready = {
+      ...game.value,
+      turn: { ...game.value.turn, phase: 'transfer' as const },
+      players: game.value.players.map((p) => ({
+        ...p,
+        train: { ...p.train, at: east, load: ['steel'] },
+        hand: [{ id: 'x', offers: [{ commodity: 'steel', city: 'Eastburg', payout: 20 }] }],
+      })),
+    };
+    const restored = Room.restore({ ...room.snapshot(), game: ready, undoBase: ready, undoLog: [] });
+    const p1 = asPlayerId('p1');
+    expect(restored.apply({ type: 'LOAD', player: p1, commodity: 'steel' }).ok).toBe(false); // Eastburg makes grain
+    expect(restored.apply({ type: 'UNLOAD', player: p1, commodity: 'steel', cardId: 'x' }).ok).toBe(true);
+    expect(restored.canUndo).toBe(false);
+    expect(restored.apply({ type: 'END_PHASE', player: p1 }).ok).toBe(true);
+    expect(restored.undo('p1').ok).toBe(true);
+    expect(restored.game!.players[0]!.cash).toBe(ready.players[0]!.cash + 20);
+    expect(restored.undo('p1').ok).toBe(false);
   });
 });

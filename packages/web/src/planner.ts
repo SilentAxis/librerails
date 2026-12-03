@@ -10,7 +10,7 @@
  * finders are only UX helpers that suggest a path; the engine judges it.
  */
 
-import { areAdjacent, coordKey, neighbors, reduce, sameCoord, segmentKey } from '@librerails/core';
+import { areAdjacent, bridgeCost, coordKey, neighbors, reduce, sameCoord, segmentKey } from '@librerails/core';
 import type { Action, Coord, GameState, PlayerId } from '@librerails/core';
 
 /* ------------------------------------------------------------------ */
@@ -158,7 +158,7 @@ export function suggestBuildRoute(
       if (!onBoard.has(nk)) continue;
       const o = owner.get(segmentKey(c, n));
       if (o !== undefined && o !== player) continue;
-      const nd = d + (o === player ? 0 : stepCost(state, n));
+      const nd = d + (o === player ? 0 : stepCost(state, n) + bridgeCost(state, c, n));
       if (nd < (dist.get(nk) ?? Infinity)) {
         dist.set(nk, nd);
         prev.set(nk, c);

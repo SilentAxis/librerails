@@ -48,11 +48,24 @@ export interface Milepost {
  */
 export type BoardLayout = 'pointy' | 'flat';
 
+export type MapFeatureKind = 'coast' | 'lake' | 'river' | 'border';
+
+/**
+ * A line drawn on the map: a coastline, lake shore, river or border. Drawing
+ * only, for now: no rule reads these.
+ */
+export interface MapFeature {
+  readonly kind: MapFeatureKind;
+  /** Points as a flat list `q0, r0, q1, r1, …` in axial units; may be fractional. */
+  readonly path: readonly number[];
+}
+
 export interface Board {
   readonly id: string;
   readonly name: string;
   readonly mileposts: readonly Milepost[];
   readonly layout?: BoardLayout;
+  readonly features?: readonly MapFeature[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -122,6 +135,8 @@ export interface Ruleset {
   readonly wealthGoal: number;
   readonly trainTiers: readonly TrainTier[];
   readonly terrainCost: Readonly<Record<Terrain, number>>;
+  /** Bridge surcharge for a segment that crosses a river (none if left out). */
+  readonly riverCrossingCost?: number;
 }
 
 export interface TurnState {

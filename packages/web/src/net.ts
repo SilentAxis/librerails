@@ -24,6 +24,8 @@ export interface GameConnection {
   readonly roomId: string | null;
   readonly room: RoomView | null;
   readonly game: GameState | null;
+  /** The player on turn can take back their last action. */
+  readonly canUndo: boolean;
   /** Seats this browser holds in the current room. */
   readonly seats: readonly string[];
   readonly error: string | null;
@@ -31,8 +33,15 @@ export interface GameConnection {
   createRoom(mapId: string, firstName: string): void;
   joinRoom(roomId: string, name: string): void;
   leaveSeat(seat: string): void;
+  /** Host, in the lobby. */
+  addBot(): void;
+  removeBot(seat: string): void;
   startGame(): void;
+  /** Give this device's seats to the computer and leave the game for good. */
+  quitGame(): void;
   intent(action: Action): void;
+  /** Take back the last action of `seat`'s turn. */
+  undo(seat: string): void;
   say(seat: string, text: string): void;
   leaveRoom(): void;
   clearError(): void;
@@ -82,6 +91,7 @@ export function useGameConnection(): GameConnection {
   const [roomId, setRoomId] = useState<string | null>(roomFromUrl);
   const [room, setRoom] = useState<RoomView | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
   const [seats, setSeats] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatLine[]>([]);
@@ -184,6 +194,7 @@ export function useGameConnection(): GameConnection {
           case 'StateSync':
             if (msg.roomId === roomRef.current) {
               setGame(msg.state);
+              setCanUndo(!!msg.canUndo);
               setError(null);
             }
             break;
@@ -241,6 +252,7 @@ export function useGameConnection(): GameConnection {
       roomId,
       room,
       game,
+      canUndo,
       seats,
       error,
       chat,
@@ -249,7 +261,15 @@ export function useGameConnection(): GameConnection {
         send({ type: 'CreateRoom', mapId });
       },
       joinRoom(id, name) {
-        if (id !== roomRef.current) enterRoom(id);
+        const entering = id !== roomRef.current;
+        if (entering) enterRoom(id);
+        // Coming back to a room this browser already has seats in: reclaim
+        // them instead of asking for a new one.
+        const tokens = entering ? Object.values(loadTokens(id)) : [];
+        if (tokens.length > 0) {
+          for (const token of tokens) send({ type: 'JoinRoom', roomId: id, token });
+          return;
+        }
         send({ type: 'JoinRoom', roomId: id, name });
       },
       leaveSeat(seat) {
@@ -259,11 +279,27 @@ export function useGameConnection(): GameConnection {
         }
         setSeats((s) => s.filter((x) => x !== seat));
       },
+      addBot() {
+        if (roomRef.current) send({ type: 'AddBot', roomId: roomRef.current });
+      },
+      removeBot(seat) {
+        if (roomRef.current) send({ type: 'RemoveBot', roomId: roomRef.current, seat });
+      },
       startGame() {
         if (roomRef.current) send({ type: 'StartGame', roomId: roomRef.current });
       },
+      quitGame() {
+        const id = roomRef.current;
+        if (!id) return;
+        send({ type: 'QuitGame', roomId: id });
+        dropTokens(id);
+        enterRoom(null);
+      },
       intent(action) {
         if (roomRef.current) send({ type: 'Intent', roomId: roomRef.current, action });
+      },
+      undo(seat) {
+        if (roomRef.current) send({ type: 'Undo', roomId: roomRef.current, seat });
       },
       say(seat, text) {
         if (roomRef.current) send({ type: 'Chat', roomId: roomRef.current, seat, text });
@@ -275,6 +311,6 @@ export function useGameConnection(): GameConnection {
         setError(null);
       },
     }),
-    [status, roomId, room, game, seats, error, chat, send, enterRoom],
+    [status, roomId, room, game, canUndo, seats, error, chat, send, enterRoom],
   );
 }

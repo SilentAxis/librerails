@@ -41,6 +41,21 @@ During development `npm run dev:web` listens on your local network, so a phone
 on the same Wi-Fi can open the "Network" address Vite prints. Share a room with
 the **Invite** button.
 
+### Computer players and quitting
+
+In the lobby, the host can **Add computer player** (up to six seats in all).
+The server plays their turns, with a short pause between moves so you can
+follow them; `BOT_DELAY_MS` changes the pause. In a game, **Menu → Quit game**
+hands your seat to the computer so everyone else can play on. **Back to
+menu** keeps your seat: enter the room code again to return.
+
+### Undo
+
+During your turn, **Undo** first removes points from the route you are
+drawing. With nothing drawn, it takes back your last action, phase changes
+included. Deliveries are final. On the load/deliver step, **End turn** passes
+the turn.
+
 ### Importing a map file you own
 
 LibreRails can convert map files from older crayon-rail programs that you

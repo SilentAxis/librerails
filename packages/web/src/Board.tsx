@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Coord, GameState, Milepost, PlayerId } from '@librerails/core';
+import type { Coord, GameState, MapFeatureKind, Milepost, PlayerId } from '@librerails/core';
 import { coordKey, sameCoord } from '@librerails/core';
 import {
   BoardIndex,
@@ -50,6 +50,15 @@ const TERRAIN_FILL: Record<string, string> = {
   alpine: '#5e636d',
   water: '#183a55',
 };
+
+/** How each kind of map line is drawn: colour, width in screen px, dashes. */
+const FEATURE_STYLE: Record<MapFeatureKind, { color: string; width: number; dash?: number[]; under?: string }> = {
+  coast: { color: '#7cc4e8', width: 2.2, under: '#0d2a3d' },
+  lake: { color: '#5fa8e0', width: 2 },
+  river: { color: '#4c8fd6', width: 1.8 },
+  border: { color: '#c9b458', width: 1.2, dash: [6, 5] },
+};
+const FEATURE_ORDER: readonly MapFeatureKind[] = ['border', 'river', 'lake', 'coast'];
 
 const TAP_SLOP = 8; // screen px a pointer may wander and still be a tap
 
@@ -357,6 +366,36 @@ function draw(
     hexPath(ctx, c, HEX_SIZE * 0.97, layout === 'flat');
     ctx.fillStyle = TERRAIN_FILL[m.terrain] ?? '#333';
     ctx.fill();
+  }
+
+  // Coastlines, lakes, rivers and borders: lines in screen pixels, so they
+  // stay visible when zoomed out and fine when zoomed in.
+  const features = game.board.features ?? [];
+  if (features.length > 0) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const kind of FEATURE_ORDER) {
+      const style = FEATURE_STYLE[kind];
+      ctx.beginPath();
+      for (const f of features) {
+        if (f.kind !== kind) continue;
+        for (let i = 0; i + 1 < f.path.length; i += 2) {
+          const w = toW({ q: f.path[i]!, r: f.path[i + 1]! });
+          if (i === 0) ctx.moveTo(w.x, w.y);
+          else ctx.lineTo(w.x, w.y);
+        }
+      }
+      ctx.setLineDash(style.dash ? style.dash.map(px) : []);
+      if (style.under) {
+        ctx.strokeStyle = style.under;
+        ctx.lineWidth = px(style.width + 3);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = px(style.width);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
   }
 
   // Built track.

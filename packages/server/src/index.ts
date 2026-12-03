@@ -21,7 +21,8 @@ async function main(): Promise<void> {
   const importsDir = defaultImportsDir();
   const maps = createMapCatalog(importsDir, log);
   const imported = maps.list().filter((m) => m.imported).length;
-  const hub = new Hub({ store, loadBoard: (id) => maps.load(id), log });
+  const botDelayMs = process.env.BOT_DELAY_MS ? Number(process.env.BOT_DELAY_MS) : undefined;
+  const hub = new Hub({ store, loadBoard: (id) => maps.load(id), log, ...(botDelayMs !== undefined ? { botDelayMs } : {}) });
   const restored = await hub.init();
 
   const { server } = createApp({ hub, publicDir, listMaps: () => maps.list() });
@@ -34,6 +35,7 @@ async function main(): Promise<void> {
   });
 
   const shutdown = (): void => {
+    hub.close();
     server.close();
     void store.flush().then(() => process.exit(0));
   };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { asPlayerId, milepostAt, reduce, sameCoord } from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type PlanMode } from './Board';
@@ -17,6 +17,7 @@ const allowed = (game: GameState, action: Action): boolean => reduce(game, actio
 export function Game({ conn, game }: { conn: GameConnection; game: GameState }) {
   const index = useMemo(() => new BoardIndex(game.board), [game.board]);
   const active = game.players[game.turn.player]!;
+  const bots = useMemo(() => new Set(conn.room?.seats.filter((s) => s.bot).map((s) => s.id) ?? []), [conn.room]);
   const myTurn = conn.seats.includes(active.id);
   // Hot-seat: the controls follow whichever held seat is on turn.
   const me: PlayerId | null = myTurn ? active.id : (conn.seats[0] as PlayerId | undefined) ?? null;
@@ -73,7 +74,12 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     [me, mode, game, trainAt],
   );
 
-  const undo = useCallback(() => setPlan((p) => p.slice(0, -1)), []);
+  // One Undo: drop the last planned point, or with nothing planned take back
+  // the last action of the turn (a phase change included).
+  const undo = useCallback(() => {
+    if (plan.length > 0) setPlan((p) => p.slice(0, -1));
+    else if (me && conn.canUndo) conn.undo(me);
+  }, [plan.length, me, conn]);
   const clear = useCallback(() => setPlan([]), []);
 
   const canCommit =
@@ -90,20 +96,30 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     if (me) conn.intent({ type: 'END_PHASE', player: me });
   }, [me, conn]);
 
+  // Load/deliver is the last real step: End turn skips the empty end phase.
+  const endTurn = useCallback(() => {
+    if (!me) return;
+    const steps = phase === 'transfer' ? 2 : 1;
+    for (let i = 0; i < steps; i++) conn.intent({ type: 'END_PHASE', player: me });
+  }, [me, conn, phase]);
+
   // Keyboard shortcuts (ignored while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (e.key === 'Escape') clear();
-      else if (e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && e.key === 'z')) {
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+        e.preventDefault();
+        undo();
+      } else if (e.key === 'Backspace' && plan.length > 0) {
         e.preventDefault();
         undo();
       } else if (e.key === 'Enter' && canCommit) commit();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clear, undo, commit, canCommit]);
+  }, [clear, undo, commit, canCommit, plan.length]);
 
   const winner = game.winner ? game.players.find((p) => p.id === game.winner) : undefined;
 
@@ -123,9 +139,11 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         <ActionBar
           game={game}
           active={active}
+          activeIsBot={bots.has(active.id)}
           myTurn={myTurn}
           mode={mode}
           planLength={plan.length}
+          canUndoAction={conn.canUndo}
           trackPreview={trackPreview}
           movePreview={movePreview}
           trainPlaced={!!trainAt}
@@ -134,6 +152,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           onClear={clear}
           onCommit={commit}
           onEndPhase={endPhase}
+          onEndTurn={endTurn}
         />
         {conn.error && (
           <div className="toast" role="alert" onClick={conn.clearError}>
@@ -142,7 +161,12 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         )}
         {winner && (
           <div className="winner" role="status">
-            <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            <div className="winner-name">
+              <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            </div>
+            <button type="button" className="secondary" onClick={conn.leaveRoom}>
+              Back to menu
+            </button>
           </div>
         )}
       </div>
@@ -178,7 +202,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
         <div className="panel-body">
           {tab === 'turn' && <TrainPanel conn={conn} game={game} me={mePlayer} myTurn={myTurn} />}
           {tab === 'contracts' && <Contracts game={game} me={mePlayer} />}
-          {tab === 'players' && <Players game={game} conn={conn} />}
+          {tab === 'players' && <Players game={game} conn={conn} bots={bots} />}
           {tab === 'chat' && <Chat conn={conn} game={game} me={me} />}
         </div>
       </aside>
@@ -191,9 +215,11 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 function ActionBar(props: {
   game: GameState;
   active: Player;
+  activeIsBot: boolean;
   myTurn: boolean;
   mode: PlanMode;
   planLength: number;
+  canUndoAction: boolean;
   trackPreview: ReturnType<typeof previewTrack> | null;
   movePreview: ReturnType<typeof previewMove> | null;
   trainPlaced: boolean;
@@ -202,6 +228,7 @@ function ActionBar(props: {
   onClear: () => void;
   onCommit: () => void;
   onEndPhase: () => void;
+  onEndTurn: () => void;
 }) {
   const { game, active, myTurn, mode, trackPreview, movePreview } = props;
   const budget = game.ruleset.buildBudgetPerTurn;
@@ -212,7 +239,7 @@ function ActionBar(props: {
   let status: string;
   let tone: 'ok' | 'bad' | '' = '';
   if (!myTurn) {
-    status = `Waiting for ${active.name}…`;
+    status = props.activeIsBot ? `${active.name} (computer) is playing…` : `Waiting for ${active.name}…`;
   } else if (mode === 'build') {
     if (trackPreview) {
       status = trackPreview.ok
@@ -231,10 +258,15 @@ function ActionBar(props: {
         : movePreview.error!;
       tone = movePreview.ok ? 'ok' : 'bad';
     } else {
-      status = props.trainPlaced ? 'Drag from your train along your track' : 'Tap a city to place your train';
+      const atCity = active.train.at ? milepostAt(game.board, active.train.at)?.city : undefined;
+      status = !props.trainPlaced
+        ? 'Tap a city to place your train'
+        : atCity
+          ? `At ${atCity.name}: load or deliver in the Train tab, or drag on along your track`
+          : 'Drag from your train along your track';
     }
   } else {
-    status = 'Load or deliver cargo in the Train tab';
+    status = 'Load, deliver or drop cargo in the Train tab';
   }
 
   const meter =
@@ -264,11 +296,18 @@ function ActionBar(props: {
       </div>
       {myTurn && (
         <div className="ab-buttons">
+          <button
+            type="button"
+            className="ghost"
+            onClick={props.onUndo}
+            disabled={props.planLength === 0 && !props.canUndoAction}
+            aria-label={props.planLength > 0 ? 'Undo last planned point' : 'Undo your last action'}
+            title={props.planLength > 0 ? 'Undo last planned point' : 'Undo your last action (deliveries are final)'}
+          >
+            Undo
+          </button>
           {mode !== 'view' && (
             <>
-              <button type="button" className="ghost" onClick={props.onUndo} disabled={props.planLength === 0} aria-label="Undo last point">
-                Undo
-              </button>
               <button type="button" className="ghost" onClick={props.onClear} disabled={props.planLength === 0}>
                 Clear
               </button>
@@ -277,9 +316,15 @@ function ActionBar(props: {
               </button>
             </>
           )}
-          <button type="button" className="secondary" onClick={props.onEndPhase}>
-            {game.turn.phase === 'end' ? 'End turn' : 'Next phase'}
-          </button>
+          {game.turn.phase === 'transfer' || game.turn.phase === 'end' ? (
+            <button type="button" onClick={props.onEndTurn}>
+              End turn
+            </button>
+          ) : (
+            <button type="button" className="secondary" onClick={props.onEndPhase}>
+              Next phase
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -303,6 +348,8 @@ function TrainPanel({
   const at = me.train.at;
   const city = at ? milepostAt(game.board, at)?.city : undefined;
   const phase = game.turn.phase;
+  // Cargo is handled at a city while moving (stopping on the way) or after the move.
+  const cargoHere = myTurn && (phase === 'move' || phase === 'transfer') && !!city;
 
   const deliveries = city
     ? me.hand.flatMap((card) =>
@@ -342,15 +389,30 @@ function TrainPanel({
         <div className="muted">Cargo</div>
         <div className="chips">
           {me.train.load.length === 0 && <span className="muted">empty</span>}
-          {me.train.load.map((c, i) => (
-            <span key={i} className="chip">
-              {c}
-            </span>
-          ))}
+          {me.train.load.map((c, i) => {
+            const drop: Action = { type: 'DROP_LOAD', player: me.id, commodity: c };
+            return (
+              <span key={i} className="chip">
+                {c}
+                {cargoHere && (
+                  <button
+                    type="button"
+                    className="chip-x"
+                    title={`Drop ${c} here for nothing, to make room`}
+                    aria-label={`Drop ${c}`}
+                    disabled={!allowed(game, drop)}
+                    onClick={() => conn.intent(drop)}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            );
+          })}
         </div>
       </div>
 
-      {myTurn && phase === 'transfer' && city && (
+      {cargoHere && city && (
         <div className="stack">
           <h4>At {city.name}</h4>
           <div className="chips">
@@ -418,7 +480,7 @@ function Contracts({ game, me }: { game: GameState; me: Player | null }) {
   );
 }
 
-function Players({ game, conn }: { game: GameState; conn: GameConnection }) {
+function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; bots: ReadonlySet<string> }) {
   const connected = new Map(conn.room?.seats.map((s) => [s.id, s.connected]) ?? []);
   return (
     <div className="stack">
@@ -427,8 +489,9 @@ function Players({ game, conn }: { game: GameState; conn: GameConnection }) {
           <div className="name">
             <span className="swatch" style={{ background: p.color }} />
             <span className="grow">{p.name}</span>
+            {bots.has(p.id) && <span className="badge bot">computer</span>}
             {conn.seats.includes(p.id) && <span className="badge mine">you</span>}
-            <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />
+            {!bots.has(p.id) && <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />}
           </div>
           <div className="stats">
             ${p.cash} · {game.ruleset.trainTiers[p.train.tier]?.name} · {p.hand.length} contracts
@@ -473,5 +536,81 @@ function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: P
         </form>
       )}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+/** The in-game menu: step away (keep your seat) or quit for good. */
+export function GameMenu({ conn }: { conn: GameConnection }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const held = conn.room?.seats.filter((s) => conn.seats.includes(s.id)) ?? [];
+  const over = conn.room?.status === 'finished' || !!conn.game?.winner;
+  const names = held.map((s) => s.name).join(', ');
+
+  const open = () => {
+    setConfirming(false);
+    ref.current?.showModal();
+  };
+  const close = () => ref.current?.close();
+
+  return (
+    <>
+      <button type="button" className="ghost menu-button" onClick={open} aria-haspopup="dialog">
+        Menu
+      </button>
+      <dialog ref={ref} className="menu" onClick={(e) => e.target === ref.current && close()}>
+        {!confirming ? (
+          <div className="stack">
+            <h3>Game menu</h3>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                close();
+                conn.leaveRoom();
+              }}
+            >
+              Back to menu
+            </button>
+            <p className="hint">
+              {over
+                ? 'The game is over.'
+                : `Your seat stays yours: come back any time with room code ${conn.roomId ?? ''} on this device.`}
+            </p>
+            {!over && held.length > 0 && (
+              <button type="button" className="danger" onClick={() => setConfirming(true)}>
+                Quit game
+              </button>
+            )}
+            <button type="button" className="ghost" onClick={close}>
+              Keep playing
+            </button>
+          </div>
+        ) : (
+          <div className="stack">
+            <h3>Quit this game?</h3>
+            <p>
+              The computer takes over {held.length === 1 ? 'your seat' : `the seats on this device (${names})`} so
+              everyone else can play on. You cannot come back to this game.
+            </p>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                close();
+                conn.quitGame();
+              }}
+            >
+              Quit game
+            </button>
+            <button type="button" className="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </dialog>
+    </>
   );
 }

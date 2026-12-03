@@ -39,8 +39,11 @@ with tests.
 - ✅ Phones and tablets: touch-first input, bottom-sheet panel under 900px,
   44px tap targets, safe areas.
 - ✅ Online multiplayer end-to-end.
-- Still to do: turn timer (needs server support), undo of *built* track
-  (needs an engine rule), animations, keyboard-only board navigation.
+- ✅ Undo within your turn: builds, moves, loads and phase changes, one at a
+  time (deliveries are final); End turn on the last step.
+- ✅ Map lines: coastlines, lake shores, rivers and borders (drawing only).
+- Still to do: turn timer (needs server support), animations, keyboard-only
+  board navigation.
 
 ## M5 — Map importer (interoperability) 🚧
 - ✅ Format notes for legacy `.ebm` maps, structure only:
@@ -49,15 +52,25 @@ with tests.
   warnings; flat-top hex layout so imported maps keep their shape.
 - ✅ `npm run import-map -- <file>` writes to the git-ignored `imports/`; the
   server lists those maps as "imported, your file" with an ownership notice.
-- Still to do: confirm the inferred `H` terrain code; water crossings (rivers,
+- ✅ Fills the whole grid: unlisted points on land become plain mileposts,
+  with land found from the file's coastline, lake and border points; `H`
+  marks water. (Before this, imported boards kept only the listed points and
+  fell apart into islands.)
+- Still to do: water crossings (rivers,
   lakes, coastlines) once the engine supports edge costs; optionally import
   the map's demand cards and rule parameters; in-browser import for
   self-hosted servers.
 
-## M6 — Content + polish
-- Several original, CC-BY-SA maps.
-- AI opponents (optional), spectating, match history, accessibility pass,
-  i18n, mobile-friendly layout.
+## M6 — Content + polish 🚧
+- ✅ Computer players: the host adds them in the lobby; the server plays their
+  turns with the engine's own rules (`chooseBotAction` in `core`, stateless
+  and deterministic, so bot turns survive a restart). One difficulty for now.
+- ✅ Quit game: the computer takes over the quitting player's seats and the
+  game goes on; when nobody is left the game ends. "Back to menu" keeps your
+  seat, and the room code (or invite link) brings you back to it.
+- Still to do: several original, CC-BY-SA maps; difficulty levels; letting the
+  host hand a seat whose player has gone offline to the computer; spectating;
+  match history; accessibility pass; i18n.
 
 ## Later / ideas
 - Play-by-"async" (take your turn whenever) as a modern replacement for the old
