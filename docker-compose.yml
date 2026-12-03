@@ -8,9 +8,12 @@ services:
     environment:
       - PORT=8080
       - DATA_DIR=/app/data
+      - IMPORTS_DIR=/app/imports
     volumes:
       # Room snapshots survive container restarts.
       - librerails-data:/app/data
+      # Optional: maps you imported from files you own (npm run import-map).
+      # - ./imports:/app/imports:ro
     restart: unless-stopped
 
 volumes:

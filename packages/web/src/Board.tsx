@@ -320,10 +320,10 @@ export function Board(props: BoardProps) {
 /* Rendering                                                           */
 /* ------------------------------------------------------------------ */
 
-function hexPath(ctx: CanvasRenderingContext2D, center: Point, r: number): void {
+function hexPath(ctx: CanvasRenderingContext2D, center: Point, r: number, flat: boolean): void {
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 180) * (60 * i - 30);
+    const a = (Math.PI / 180) * (60 * i - (flat ? 0 : 30));
     const x = center.x + r * Math.cos(a);
     const y = center.y + r * Math.sin(a);
     if (i === 0) ctx.moveTo(x, y);
@@ -341,6 +341,8 @@ function draw(
   hover: Coord | null,
 ): void {
   const { game } = p;
+  const layout = game.board.layout ?? 'pointy';
+  const toW = (c: Coord): Point => toWorld(c, layout);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0b0e13';
   ctx.fillRect(0, 0, size.w, size.h);
@@ -351,8 +353,8 @@ function draw(
 
   // Terrain hexes.
   for (const m of game.board.mileposts) {
-    const c = toWorld(m.coord);
-    hexPath(ctx, c, HEX_SIZE * 0.97);
+    const c = toW(m.coord);
+    hexPath(ctx, c, HEX_SIZE * 0.97, layout === 'flat');
     ctx.fillStyle = TERRAIN_FILL[m.terrain] ?? '#333';
     ctx.fill();
   }
@@ -361,8 +363,8 @@ function draw(
   const colorOf = new Map(game.players.map((pl) => [pl.id as string, pl.color]));
   ctx.lineCap = 'round';
   for (const s of game.track) {
-    const a = toWorld(s.a);
-    const b = toWorld(s.b);
+    const a = toW(s.a);
+    const b = toW(s.b);
     ctx.strokeStyle = '#05070a';
     ctx.lineWidth = 11;
     line(ctx, a, b);
@@ -377,7 +379,7 @@ function draw(
     for (const s of p.trackPreview.segments) {
       ctx.strokeStyle = s.error ? '#f85149' : s.existing ? '#8b949e' : '#3fb950';
       ctx.lineWidth = 6;
-      line(ctx, toWorld(s.a), toWorld(s.b));
+      line(ctx, toW(s.a), toW(s.b));
     }
     ctx.setLineDash([]);
     ctx.font = `600 ${px(12)}px system-ui, sans-serif`;
@@ -385,8 +387,8 @@ function draw(
     ctx.textBaseline = 'middle';
     for (const s of p.trackPreview.segments) {
       if (s.existing || s.error) continue;
-      const a = toWorld(s.a);
-      const b = toWorld(s.b);
+      const a = toW(s.a);
+      const b = toW(s.b);
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       ctx.fillStyle = '#0b0e13';
       ctx.beginPath();
@@ -404,7 +406,7 @@ function draw(
     ctx.setLineDash([4, 8]);
     ctx.beginPath();
     p.plan.forEach((c, i) => {
-      const w = toWorld(c);
+      const w = toW(c);
       if (i === 0) ctx.moveTo(w.x, w.y);
       else ctx.lineTo(w.x, w.y);
     });
@@ -414,7 +416,7 @@ function draw(
 
   // Mileposts and cities.
   for (const m of game.board.mileposts) {
-    const c = toWorld(m.coord);
+    const c = toW(m.coord);
     const isPlanEnd = p.plan.length > 0 && sameCoord(p.plan[p.plan.length - 1]!, m.coord);
     const isHover = hover !== null && sameCoord(hover, m.coord);
     if (m.city) {
@@ -444,9 +446,13 @@ function draw(
   // City labels on top, sized in screen pixels.
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
+  // Thin labels out when zoomed out, so big maps stay readable on phones.
+  const spacing = MILEPOST_SPACING * cam.zoom; // screen px between mileposts
+  const showName = (size: string): boolean => size === 'major' || spacing >= (size === 'medium' ? 26 : 40);
+  const showGoods = spacing >= 48;
   for (const m of game.board.mileposts) {
-    if (!m.city) continue;
-    const c = toWorld(m.coord);
+    if (!m.city || !showName(m.city.size)) continue;
+    const c = toW(m.coord);
     ctx.font = `600 ${px(13)}px system-ui, sans-serif`;
     ctx.lineWidth = px(3);
     ctx.strokeStyle = '#0b0e13';
@@ -454,7 +460,7 @@ function draw(
     const y = c.y - 20 - px(4);
     ctx.strokeText(m.city.name, c.x, y);
     ctx.fillText(m.city.name, c.x, y);
-    if (m.city.produces.length > 0) {
+    if (showGoods && m.city.produces.length > 0) {
       ctx.font = `${px(11)}px system-ui, sans-serif`;
       ctx.fillStyle = '#9aa7b4';
       const y2 = c.y + 20 + px(12);
@@ -466,7 +472,7 @@ function draw(
   // Trains.
   game.players.forEach((pl, i) => {
     if (!pl.train.at) return;
-    const c = toWorld(pl.train.at);
+    const c = toW(pl.train.at);
     const offset = (i - (game.players.length - 1) / 2) * 6;
     const w = 26;
     const h = 16;

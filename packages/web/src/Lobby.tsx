@@ -6,12 +6,18 @@ import type { GameConnection } from './net';
 
 const NAME_KEY = 'librerails:name';
 
-function useMaps(): { id: string; name: string }[] {
-  const [maps, setMaps] = useState<{ id: string; name: string }[]>([]);
+interface MapInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly imported?: boolean;
+}
+
+function useMaps(): MapInfo[] {
+  const [maps, setMaps] = useState<MapInfo[]>([]);
   useEffect(() => {
     void fetch('/api/maps')
       .then((r) => (r.ok ? r.json() : []))
-      .then((m: { id: string; name: string }[]) => setMaps(m))
+      .then((m: MapInfo[]) => setMaps(m))
       .catch(() => setMaps([]));
   }, []);
   return maps;
@@ -71,10 +77,17 @@ export function Home({ conn }: { conn: GameConnection }) {
               {maps.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
+                  {m.imported ? ' (imported, your file)' : ''}
                 </option>
               ))}
             </select>
           </label>
+          {maps.find((m) => m.id === chosenMap)?.imported && (
+            <p className="notice" role="note">
+              This map was imported from a file you own. It stays on this server for your own games and is never
+              shared or redistributed by LibreRails.
+            </p>
+          )}
           <button type="submit" disabled={!validName || !chosenMap}>
             Create room
           </button>

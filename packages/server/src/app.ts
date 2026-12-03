@@ -11,7 +11,7 @@ import type { ServerMessage } from './protocol.js';
 export interface AppOptions {
   readonly hub: Hub;
   readonly publicDir: string;
-  readonly listMaps: () => readonly { id: string; name: string }[];
+  readonly listMaps: () => readonly { id: string; name: string; imported?: boolean }[];
   /** Max bytes per WebSocket message. */
   readonly maxPayload?: number;
   /** Ping interval for dropping dead connections, in ms. 0 disables. */

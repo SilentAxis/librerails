@@ -6,7 +6,7 @@
  * maps world pixels to the screen. Pure functions, no DOM.
  */
 
-import type { Board, Coord, Milepost } from '@librerails/core';
+import type { Board, BoardLayout, Coord, Milepost } from '@librerails/core';
 import { coordKey } from '@librerails/core';
 
 /** Distance from a milepost's centre to a hex corner, in world pixels. */
@@ -18,9 +18,19 @@ export interface Point {
   readonly y: number;
 }
 
-/** Pointy-top axial layout. */
-export function toWorld(c: Coord): Point {
+/** Axial coordinate → world pixels, for pointy-top (default) or flat-top hexes. */
+export function toWorld(c: Coord, layout: BoardLayout = 'pointy'): Point {
+  if (layout === 'flat') return { x: HEX_SIZE * 1.5 * c.q, y: HEX_SIZE * SQRT3 * (c.r + c.q / 2) };
   return { x: HEX_SIZE * SQRT3 * (c.q + c.r / 2), y: HEX_SIZE * 1.5 * c.r };
+}
+
+/** World pixels → fractional axial coordinate (inverse of `toWorld`). */
+function fromWorld(p: Point, layout: BoardLayout): { q: number; r: number } {
+  if (layout === 'flat') {
+    const q = ((2 / 3) * p.x) / HEX_SIZE;
+    return { q, r: (-p.x / 3 + (SQRT3 / 3) * p.y) / HEX_SIZE };
+  }
+  return { q: ((SQRT3 / 3) * p.x - p.y / 3) / HEX_SIZE, r: ((2 / 3) * p.y) / HEX_SIZE };
 }
 
 /** Distance between neighbouring mileposts, in world pixels. */
@@ -33,7 +43,7 @@ export interface Camera {
   readonly zoom: number;
 }
 
-export const MIN_ZOOM = 0.25;
+export const MIN_ZOOM = 0.05; // large imported maps must still fit a phone
 export const MAX_ZOOM = 4;
 
 export const worldToScreen = (cam: Camera, p: Point): Point => ({
@@ -74,7 +84,7 @@ export function fitBoard(
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const m of board.mileposts) {
-    const p = toWorld(m.coord);
+    const p = toWorld(m.coord, board.layout);
     minX = Math.min(minX, p.x);
     minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x);
@@ -92,7 +102,9 @@ export function fitBoard(
 /** Fast milepost lookup by coordinate. */
 export class BoardIndex {
   readonly byKey = new Map<string, Milepost>();
+  readonly layout: BoardLayout;
   constructor(readonly board: Board) {
+    this.layout = board.layout ?? 'pointy';
     for (const m of board.mileposts) this.byKey.set(coordKey(m.coord), m);
   }
   at(c: Coord): Milepost | undefined {
@@ -104,17 +116,16 @@ export class BoardIndex {
    */
   nearest(p: Point, maxDist = MILEPOST_SPACING / 2): Milepost | undefined {
     // Round to the containing hex, then check it and its neighbours.
-    const qf = ((SQRT3 / 3) * p.x - p.y / 3) / HEX_SIZE;
-    const rf = ((2 / 3) * p.y) / HEX_SIZE;
-    const q0 = Math.round(qf);
-    const r0 = Math.round(rf);
+    const f = fromWorld(p, this.layout);
+    const q0 = Math.round(f.q);
+    const r0 = Math.round(f.r);
     let best: Milepost | undefined;
     let bestD = maxDist;
     for (let dq = -1; dq <= 1; dq++) {
       for (let dr = -1; dr <= 1; dr++) {
         const m = this.at({ q: q0 + dq, r: r0 + dr });
         if (!m) continue;
-        const w = toWorld(m.coord);
+        const w = toWorld(m.coord, this.layout);
         const d = Math.hypot(w.x - p.x, w.y - p.y);
         if (d <= bestD) {
           best = m;
