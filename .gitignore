@@ -39,3 +39,4 @@ packages/server/data/
 *.ebz
 *.eb
 *-imported.lrmap
+imported-*.lrmap.json

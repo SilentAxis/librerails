@@ -42,10 +42,17 @@ export interface Milepost {
   readonly city?: City;
 }
 
+/**
+ * How the axial grid is drawn. Rules never depend on it: adjacency is the
+ * same six axial directions either way. Default `pointy`.
+ */
+export type BoardLayout = 'pointy' | 'flat';
+
 export interface Board {
   readonly id: string;
   readonly name: string;
   readonly mileposts: readonly Milepost[];
+  readonly layout?: BoardLayout;
 }
 
 /* ------------------------------------------------------------------ */

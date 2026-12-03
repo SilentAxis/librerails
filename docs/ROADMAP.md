@@ -42,12 +42,17 @@ with tests.
 - Still to do: turn timer (needs server support), undo of *built* track
   (needs an engine rule), animations, keyboard-only board navigation.
 
-## M5 — Map importer (interoperability)
-- Reverse-engineer the owned source format (data structures only) and implement a
-  converter to `.lrmap`. Ships no content; user supplies files.
-  (Groundwork can begin early while tools/knowledge are available.)
-- Import UI with validation and a clear "this file is yours / not redistributed"
-  notice.
+## M5 — Map importer (interoperability) 🚧
+- ✅ Format notes for legacy `.ebm` maps, structure only:
+  [`docs/formats/legacy-crayon-rail.md`](formats/legacy-crayon-rail.md).
+- ✅ Converter to `.lrmap` (mileposts, terrain, cities, goods) with per-file
+  warnings; flat-top hex layout so imported maps keep their shape.
+- ✅ `npm run import-map -- <file>` writes to the git-ignored `imports/`; the
+  server lists those maps as "imported, your file" with an ownership notice.
+- Still to do: confirm the inferred `H` terrain code; water crossings (rivers,
+  lakes, coastlines) once the engine supports edge costs; optionally import
+  the map's demand cards and rule parameters; in-browser import for
+  self-hosted servers.
 
 ## M6 — Content + polish
 - Several original, CC-BY-SA maps.

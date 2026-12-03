@@ -3,9 +3,9 @@
 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listBuiltinMaps, loadBuiltinBoard } from '@librerails/mapfmt';
 import { createApp } from './app.js';
 import { Hub } from './hub.js';
+import { createMapCatalog, defaultImportsDir } from './imports.js';
 import { FileSnapshotStore } from './store.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -18,15 +18,18 @@ async function main(): Promise<void> {
   // eslint-disable-next-line no-console
   const log = (msg: string, err?: unknown): void => console.error(msg, err ?? '');
   const store = new FileSnapshotStore(dataDir, (err, id) => log(`snapshot error (${id})`, err));
-  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, log });
+  const importsDir = defaultImportsDir();
+  const maps = createMapCatalog(importsDir, log);
+  const imported = maps.list().filter((m) => m.imported).length;
+  const hub = new Hub({ store, loadBoard: (id) => maps.load(id), log });
   const restored = await hub.init();
 
-  const { server } = createApp({ hub, publicDir, listMaps: listBuiltinMaps });
+  const { server } = createApp({ hub, publicDir, listMaps: () => maps.list() });
   server.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log(
       `LibreRails server listening on http://localhost:${port} (ws: /ws), ` +
-        `${restored} room(s) restored from ${dataDir}`,
+        `${restored} room(s) restored from ${dataDir}, ${imported} imported map(s) from ${importsDir}`,
     );
   });
 

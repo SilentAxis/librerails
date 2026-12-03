@@ -146,6 +146,17 @@ describe('geometry', () => {
     expect(idx.nearest({ x: -500, y: -500 })).toBeUndefined();
   });
 
+  it('supports flat-top boards: drawing and hit-testing agree', () => {
+    const flat: Board = { ...board, layout: 'flat' };
+    const idx = new BoardIndex(flat);
+    for (const m of flat.mileposts) {
+      const w = toWorld(m.coord, 'flat');
+      expect(idx.nearest({ x: w.x + 3, y: w.y - 3 })?.coord).toEqual(m.coord);
+    }
+    // Flat-top: axial r runs straight down.
+    expect(toWorld({ q: 0, r: 1 }, 'flat').x).toBeCloseTo(0);
+  });
+
   it('fits the board into the viewport', () => {
     const cam = fitBoard(board, 800, 600);
     for (const m of board.mileposts) {
