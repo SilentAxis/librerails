@@ -35,6 +35,20 @@ export const DEFAULT_RULESET: Ruleset = {
   riverCrossingCost: 2,
 };
 
+/**
+ * A train can only be upgraded to one that is at least as fast and carries at
+ * least as much, and is better in one of the two: Freight can become Fast or
+ * Heavy Freight, and either of those can only become Superfreight.
+ */
+export function isTrainUpgrade(from: TrainTier, to: TrainTier): boolean {
+  return to.speed >= from.speed && to.capacity >= from.capacity && (to.speed > from.speed || to.capacity > from.capacity);
+}
+
+/** What an upgrade costs: the difference in the tiers' prices, so a step up costs the same from any route. */
+export function trainUpgradeCost(from: TrainTier, to: TrainTier): number {
+  return Math.max(0, to.upgradeCost - from.upgradeCost);
+}
+
 export function terrainBuildCost(ruleset: Ruleset, terrain: Terrain): number {
   return ruleset.terrainCost[terrain];
 }

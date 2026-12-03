@@ -467,6 +467,15 @@ function draw(
       ctx.lineWidth = m.city.great ? 4 : 2;
       ctx.strokeStyle = m.city.great ? '#ffd166' : '#0b0e13';
       ctx.stroke();
+    } else if (m.terrain === 'mountain') {
+      // Mountains are drawn as a triangle instead of a dot.
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y - 7);
+      ctx.lineTo(c.x + 7, c.y + 5);
+      ctx.lineTo(c.x - 7, c.y + 5);
+      ctx.closePath();
+      ctx.fillStyle = '#c9d1d9';
+      ctx.fill();
     } else {
       ctx.beginPath();
       ctx.arc(c.x, c.y, 4, 0, Math.PI * 2);
