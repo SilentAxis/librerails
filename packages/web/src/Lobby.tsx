@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { GameConnection } from './net';
+import { RULESETS, rulesetById } from '@librerails/core';
 
 const NAME_KEY = 'librerails:name';
 
@@ -41,12 +42,13 @@ export function Home({ conn }: { conn: GameConnection }) {
   const [mapId, setMapId] = useState('');
   const [code, setCode] = useState('');
   const chosenMap = mapId || maps[0]?.id || '';
+  const [rulesetId, setRulesetId] = useState(RULESETS[0]!.id!);
   const validName = name.trim().length > 0;
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
 
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim());
+    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim(), rulesetId);
   };
   const join = (e: FormEvent) => {
     e.preventDefault();
@@ -78,6 +80,16 @@ export function Home({ conn }: { conn: GameConnection }) {
                 <option key={m.id} value={m.id}>
                   {m.name}
                   {m.imported ? ' (imported, your file)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Rules</span>
+            <select value={rulesetId} onChange={(e) => setRulesetId(e.target.value)}>
+              {RULESETS.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
                 </option>
               ))}
             </select>
@@ -157,6 +169,7 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
           <div>
             <div className="muted">Room</div>
             <div className="room-code">{room.id}</div>
+            <div className="muted">Rules: {rulesetById(room.rulesetId).name}</div>
           </div>
           <button type="button" className="secondary" onClick={() => void share()}>
             {copied ? 'Link copied' : 'Invite'}

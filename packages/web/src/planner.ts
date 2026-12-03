@@ -98,6 +98,8 @@ export interface MovePreview {
   readonly steps: number;
   /** Mileposts of movement left this turn after the move. */
   readonly remaining: number;
+  /** Fees paid to other players for using their track. */
+  readonly fee?: number;
   readonly action?: Action;
 }
 
@@ -110,7 +112,8 @@ export function previewMove(state: GameState, player: PlayerId, path: readonly C
   const r = reduce(state, action);
   if (!r.ok) return { ok: false, error: r.error, steps: path.length - 1, remaining: left };
   const steps = r.state.turn.movedThisTurn - state.turn.movedThisTurn;
-  return { ok: true, steps, remaining: speed - r.state.turn.movedThisTurn, action };
+  const fee = (p?.cash ?? 0) - (r.state.players.find((x) => x.id === player)?.cash ?? 0);
+  return { ok: true, steps, remaining: speed - r.state.turn.movedThisTurn, fee, action };
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,17 +172,27 @@ export function suggestBuildRoute(
   return unwind(prev, from, to);
 }
 
-/** Shortest route along the player's own track, for moving the train. */
+/**
+ * Shortest route along the player's own track, for moving the train. Where
+ * the rules let trains rent other players' track, that is the fallback.
+ */
 export function suggestMoveRoute(
   state: GameState,
   player: PlayerId,
   from: Coord,
   to: Coord,
+  anyTrack = false,
 ): Coord[] | null {
   if (sameCoord(from, to)) return [from];
+  const own = moveRoute(state, player, from, to, anyTrack);
+  if (own || anyTrack || state.ruleset.trackUseFee === undefined) return own;
+  return moveRoute(state, player, from, to, true);
+}
+
+function moveRoute(state: GameState, player: PlayerId, from: Coord, to: Coord, anyTrack: boolean): Coord[] | null {
   const adj = new Map<string, Coord[]>();
   for (const s of state.track) {
-    if (s.owner !== player) continue;
+    if (!anyTrack && s.owner !== player) continue;
     const ka = coordKey(s.a);
     const kb = coordKey(s.b);
     adj.set(ka, [...(adj.get(ka) ?? []), s.b]);

@@ -6,7 +6,8 @@ import { BOT_TURN_ACTION_LIMIT, chooseBotAction } from './ai.js';
 import { generateDemandDeck } from './demand.js';
 import { createGame } from './game.js';
 import { reduce } from './reduce.js';
-import type { Board, City, GameState, Milepost, Terrain } from './types.js';
+import type { Board, City, GameState, Milepost, Ruleset, Terrain } from './types.js';
+import { CLASSIC_RULESET } from './ruleset.js';
 import { asGameId } from './types.js';
 
 /** An invented 14×14 board: hills and a mountain ridge, eight cities, five great. */
@@ -35,11 +36,12 @@ function testBoard(): Board {
   return { id: 'bot-test', name: 'Bot Test', mileposts };
 }
 
-function newGame(players: number, seed: number): GameState {
+function newGame(players: number, seed: number, ruleset?: Ruleset): GameState {
   const board = testBoard();
   return createGame({
     id: asGameId('g'),
     board,
+    ...(ruleset ? { ruleset } : {}),
     players: Array.from({ length: players }, (_, i) => ({ id: `p${i + 1}`, name: `Bot ${i + 1}`, color: '#888' })),
     demandDeck: generateDemandDeck(board, { seed, size: 60 }),
     seed,
@@ -101,6 +103,14 @@ describe('chooseBotAction', { timeout: 60_000 }, () => {
     for (const seed of [4, 5]) {
       const { state, turns } = playOut(newGame(2, seed), 1200);
       expect(state.winner, `seed ${seed} after ${turns} turns`).not.toBeNull();
+    }
+  });
+
+  it('plays the classic rules legally, to a win', () => {
+    for (const seed of [4, 6]) {
+      const { state, turns, longestTurn } = playOut(newGame(3, seed, CLASSIC_RULESET), 1500);
+      expect(state.winner, `seed ${seed} after ${turns} turns`).not.toBeNull();
+      expect(longestTurn).toBeLessThan(BOT_TURN_ACTION_LIMIT / 4);
     }
   });
 

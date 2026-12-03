@@ -22,8 +22,8 @@
 import type { Action } from './actions.js';
 import { coordKey, neighbors, segmentKey } from './grid.js';
 import { bridgeCost } from './crossings.js';
-import { trainUpgradeCost } from './ruleset.js';
-import { reduce } from './reduce.js';
+import { buildCostInto, trainUpgradeCost } from './ruleset.js';
+import { cityEntryError, greatCitiesConnected, greatCitiesNeeded, reduce, wealthGoal } from './reduce.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
 
 /* ------------------------------------------------------------------ */
@@ -166,7 +166,13 @@ function buildTree(v: View, sources: readonly string[]): Tree {
     dist.set(s, 0);
     heap.push(s, 0);
   }
-  const costs = v.state.ruleset.terrainCost;
+  const closed = new Map<string, boolean>();
+  const isClosed = (mp: Milepost): boolean => {
+    const k = coordKey(mp.coord);
+    let c = closed.get(k);
+    if (c === undefined) closed.set(k, (c = cityEntryError(v.state, v.me.id, mp) !== null));
+    return c;
+  };
   while (heap.size > 0) {
     const { k, d } = heap.pop();
     if (d > (dist.get(k) ?? Infinity)) continue;
@@ -178,7 +184,8 @@ function buildTree(v: View, sources: readonly string[]): Tree {
       let w: number;
       if (seg === v.me.id) w = 0;
       else if (seg !== undefined) continue;
-      else w = Math.max(1, costs[mp.terrain]) + bridgeCost(v.state, toCoord(k), n);
+      else if (mp.city && isClosed(mp)) continue;
+      else w = buildCostInto(v.state.ruleset, mp) + bridgeCost(v.state, toCoord(k), n);
       const nd = d + w;
       if (nd < (dist.get(nk) ?? Infinity)) {
         dist.set(nk, nd);
@@ -204,31 +211,45 @@ function pathTo(tree: Tree, target: string): string[] | null {
   return out.reverse();
 }
 
-function networkTree(v: View): Tree | null {
-  if (v.network.size === 0) return null;
-  const key = '#network';
+/**
+ * Cheapest track out of my network. Where the rules let new track start at
+ * any major city, those count as starting points too (unless `ownOnly`).
+ */
+function networkTree(v: View, ownOnly = false): Tree | null {
+  const starts = new Set(v.network);
+  if (!ownOnly && v.state.ruleset.buildFrom === 'major-city') {
+    for (const m of v.state.board.mileposts) if (m.city?.size === 'major') starts.add(coordKey(m.coord));
+  }
+  if (starts.size === 0) return null;
+  const key = ownOnly ? '#own' : '#network';
   const hit = v.trees.get(key);
   if (hit) return hit;
-  const tree = buildTree(v, [...v.network].sort());
+  const tree = buildTree(v, [...starts].sort());
   v.trees.set(key, tree);
   return tree;
 }
 
-/** Shortest drive along my own track. */
-function drivePath(v: View, from: Coord, to: Coord): Coord[] | null {
+/**
+ * Shortest drive along my own track to `to`, or to any city when `to` is
+ * null. `behind` is a first step the train may not take (it cannot reverse
+ * between cities).
+ */
+function drivePath(v: View, from: Coord, to: Coord | null, behind: Coord | null = null): Coord[] | null {
   const start = coordKey(from);
-  const goal = coordKey(to);
+  const goal = to ? coordKey(to) : null;
   if (start === goal) return [from];
   const prev = new Map<string, string>([[start, start]]);
   const queue = [start];
+  const blocked = behind ? coordKey(behind) : null;
   for (let i = 0; i < queue.length; i++) {
     const k = queue[i]!;
     const c = toCoord(k);
     for (const n of neighbors(c)) {
       const nk = coordKey(n);
       if (prev.has(nk) || v.owner.get(segmentKey(c, n)) !== v.me.id) continue;
+      if (k === start && nk === blocked) continue;
       prev.set(nk, k);
-      if (nk === goal) {
+      if (nk === goal || (goal === null && v.info.byKey.get(nk)?.city)) {
         const out = [nk];
         let x = nk;
         while (x !== start) {
@@ -344,7 +365,7 @@ function nextSegment(v: View, route: readonly string[]): Action | null {
 
 /** Track toward the cheapest great city not on my network yet. */
 function towardGreatCity(v: View): Action | null {
-  const net = networkTree(v);
+  const net = networkTree(v, true);
   if (!net) return null;
   let target: string | null = null;
   let cost = Infinity;
@@ -362,9 +383,6 @@ function towardGreatCity(v: View): Action | null {
   return route ? nextSegment(v, route) : null;
 }
 
-function greatCitiesConnected(v: View): number {
-  return v.info.greatCities.filter((m) => v.network.has(coordKey(m.coord))).length;
-}
 
 /** Cash the bot keeps back before spending on extras. */
 const RESERVE = 40;
@@ -372,10 +390,10 @@ const RESERVE = 40;
 function buildPhase(v: View, plan: Plan | null): Action | null {
   const { state, me } = v;
   const rules = state.ruleset;
-  const needGreat = greatCitiesConnected(v) < rules.greatCitiesToWin;
+  const needGreat = greatCitiesConnected(state, me.id) < greatCitiesNeeded(state);
 
   // Rich enough to win: the great cities are all that is missing.
-  if (needGreat && me.cash >= rules.wealthGoal) {
+  if (needGreat && me.cash >= wealthGoal(state)) {
     const a = towardGreatCity(v);
     if (a) return a;
   }
@@ -432,7 +450,11 @@ function movePhase(v: View, plan: Plan | null): Action | null {
 
   const left = tier.speed - state.turn.movedThisTurn;
   if (left <= 0) return null;
-  const path = drivePath(v, me.train.at, waypoint.coord);
+  // Between cities the train cannot turn back: if the way lies behind it,
+  // run on to the nearest city ahead and turn there.
+  const here = me.train.at;
+  const behind = state.ruleset.reverseOnlyAtCity && !v.info.byKey.get(coordKey(here))?.city ? (me.train.from ?? null) : null;
+  const path = drivePath(v, here, waypoint.coord, behind) ?? (behind ? drivePath(v, here, null, behind) : null);
   if (!path || path.length < 2) return null;
   const a: Action = { type: 'MOVE_TRAIN', player: id, path: path.slice(0, left + 1) };
   return legal(state, a) ? a : null;

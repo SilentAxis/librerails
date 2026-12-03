@@ -109,6 +109,8 @@ export interface Train {
   /** Index into Ruleset.trainTiers. */
   readonly tier: number;
   readonly at: Coord | null;
+  /** The milepost the train last came from: it faces away from it. */
+  readonly from?: Coord | null;
   readonly load: readonly string[];
 }
 
@@ -137,11 +139,57 @@ export interface Ruleset {
   readonly terrainCost: Readonly<Record<Terrain, number>>;
   /** Bridge surcharge for a segment that crosses a river (none if left out). */
   readonly riverCrossingCost?: number;
+
+  /* Everything below is optional: leaving a rule out keeps the original
+   * LibreRails behaviour, so each published rules version is a preset. */
+
+  /** Short id of this rules version, e.g. `classic`. */
+  readonly id?: string;
+  /** Display name of this rules version. */
+  readonly name?: string;
+  /** The phases of a normal turn, in order. Default: build, move, transfer, end. */
+  readonly phases?: readonly TurnPhase[];
+  /** Opening rounds in which players only build (no move). Default 0. */
+  readonly initialBuildTurns?: number;
+  /** The second opening round runs in reverse seat order. */
+  readonly switchbackStart?: boolean;
+  /** The player holding the single biggest payout goes first (else seat 1). */
+  readonly firstPlayerByPayout?: boolean;
+  /** Building into a city milepost costs this, instead of the terrain. */
+  readonly cityCost?: Readonly<Partial<Record<CitySize, number>>>;
+  /** Where new track may start: any city (default, first track only) or any major city milepost at any time. */
+  readonly buildFrom?: 'any-city' | 'major-city';
+  /** Most segments a player may build out of major city mileposts in one turn. */
+  readonly majorCityBuildsPerTurn?: number;
+  /** How many players may build into a city of each size. */
+  readonly cityEntryLimit?: Readonly<Partial<Record<CitySize, number>>>;
+  /** Most segments one player may build into a small or medium city. */
+  readonly maxOwnSegmentsIntoCity?: number;
+  /** Fee per turn to each opponent whose track your train uses. Leave out: own track only. */
+  readonly trackUseFee?: number;
+  /** A train may only reverse direction at a city. */
+  readonly reverseOnlyAtCity?: boolean;
+  /** Instead of a turn, a player may discard the whole hand and draw anew. */
+  readonly discardHand?: boolean;
+  /** The win is checked at the end of a turn and the round is finished; most cash wins. */
+  readonly equalTurns?: boolean;
+  /** When finishers tie on cash, the wealth goal rises by this and play goes on. */
+  readonly winTieRaise?: number;
 }
 
 export interface TurnState {
   /** Index into GameState.players. */
   readonly player: number;
+  /** 1-based round number (every player has one turn per round). */
+  readonly round?: number;
+  /** Position of this turn within the round. */
+  readonly seq?: number;
+  /** Segments built out of major city mileposts this turn. */
+  readonly majorBuilds?: number;
+  /** Opponents whose track this turn's moves have used (and paid for). */
+  readonly rented?: readonly PlayerId[];
+  /** Anything done this turn yet (discarding a hand must come first). */
+  readonly acted?: boolean;
   readonly phase: TurnPhase;
   /** Money spent building/upgrading this turn (capped by the build budget). */
   readonly spentThisTurn: number;
@@ -159,4 +207,10 @@ export interface GameState {
   readonly turn: TurnState;
   readonly rngState: RngState;
   readonly winner: PlayerId | null;
+  /** Seat that opens each round. Default 0. */
+  readonly firstPlayer?: number;
+  /** Players who met the win condition this round (equal-turns games). */
+  readonly finishers?: readonly PlayerId[];
+  /** How far the wealth goal has risen after tied finishes. */
+  readonly wealthGoalRaise?: number;
 }
