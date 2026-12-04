@@ -6,9 +6,11 @@
  * mouse, touch and pen behave the same way:
  *
  * - drag from a milepost: plan a route (snaps to mileposts, gaps auto-routed);
- * - drag from empty space: pan;  two fingers: pinch-zoom and pan;
+ * - drag from empty space, right- or middle-drag, or space+drag: pan;
+ * - two fingers on a touch screen: pinch-zoom and pan;
  * - tap a milepost: start a plan, or extend the plan to it (tap, tap: done);
- * - wheel / trackpad pinch: zoom at the cursor.
+ * - touchpad: two-finger scroll pans, pinch zooms; mouse wheel zooms;
+ * - keys: arrows or WASD pan (shift: further), + and - zoom, 0 fits the board.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +22,7 @@ import {
   HEX_SIZE,
   MILEPOST_SPACING,
   panBy,
+  readWheel,
   screenToWorld,
   toWorld,
   zoomAt,
@@ -96,6 +99,10 @@ export function Board(props: BoardProps) {
   propsRef.current = props;
   const camRef = useRef(cam);
   camRef.current = cam;
+  /** Space is held: any drag pans. */
+  const spaceDown = useRef(false);
+  /** When the last touchpad scroll arrived (ms), to keep a gesture panning. */
+  const lastTouchpad = useRef(0);
 
   /* ---- sizing ---- */
   useEffect(() => {
@@ -178,8 +185,12 @@ export function Board(props: BoardProps) {
     return index.nearest(screenToWorld(c, p), hitRadius(pointerType, c));
   };
 
+  const setCursor = (cursor: string) => {
+    if (canvasRef.current) canvasRef.current.style.cursor = cursor;
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    if (e.pointerType === 'mouse' && e.button > 2) return;
     try {
       // Keep receiving moves when a finger slides off the canvas.
       canvasRef.current?.setPointerCapture(e.pointerId);
@@ -206,8 +217,11 @@ export function Board(props: BoardProps) {
     }
     if (pointers.current.size > 2) return;
 
-    const hit = e.button === 1 ? undefined : hitTest(p, e.pointerType);
+    // Middle or right button, or space held: always pan, even over a milepost.
+    const panOnly = e.button === 1 || e.button === 2 || spaceDown.current;
+    const hit = panOnly ? undefined : hitTest(p, e.pointerType);
     const canPlan = propsRef.current.mode !== 'view' && hit !== undefined;
+    if (panOnly) setCursor('grabbing');
     gesture.current = {
       kind: canPlan ? 'plan' : 'pan',
       startX: p.x,
@@ -280,6 +294,7 @@ export function Board(props: BoardProps) {
       return;
     }
     gesture.current = null;
+    setCursor(spaceDown.current ? 'grab' : '');
     if (!g || g.moved || e.type === 'pointercancel') return;
     // A tap.
     if (g.pressed && propsRef.current.mode !== 'view') {
@@ -295,10 +310,12 @@ export function Board(props: BoardProps) {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = localPoint(e);
-      // Trackpad pinch arrives as ctrl+wheel with small deltas.
-      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      const now = performance.now();
+      const { intent, touchpad } = readWheel(e, now - lastTouchpad.current < 400);
+      if (touchpad) lastTouchpad.current = now;
       userMoved.current = true;
-      setCam((c) => (c ? zoomAt(c, p, factor) : c));
+      if (intent.kind === 'pan') setCam((c) => (c ? panBy(c, intent.dx, intent.dy) : c));
+      else setCam((c) => (c ? zoomAt(c, p, intent.factor) : c));
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
@@ -308,6 +325,59 @@ export function Board(props: BoardProps) {
     userMoved.current = true;
     setCam((c) => (c ? zoomAt(c, { x: size.w / 2, y: size.h / 2 }, factor) : c));
   };
+
+  // Keyboard: arrows/WASD pan, +/- zoom, 0 fits; space held turns drags into pans.
+  useEffect(() => {
+    const typing = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    };
+    const PAN: Record<string, [number, number]> = {
+      ArrowLeft: [1, 0], a: [1, 0],
+      ArrowRight: [-1, 0], d: [-1, 0],
+      ArrowUp: [0, 1], w: [0, 1],
+      ArrowDown: [0, -1], s: [0, -1],
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === ' ') {
+        // Leave space alone on buttons and links, where it presses them.
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON' || tag === 'A') return;
+        e.preventDefault();
+        if (!spaceDown.current) {
+          spaceDown.current = true;
+          if (!gesture.current) setCursor('grab');
+        }
+        return;
+      }
+      const dir = PAN[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      if (dir) {
+        e.preventDefault();
+        const step = e.shiftKey ? 300 : 100;
+        userMoved.current = true;
+        setCam((c) => (c ? panBy(c, dir[0] * step, dir[1] * step) : c));
+      } else if (e.key === '+' || e.key === '=') zoomButton(1.25);
+      else if (e.key === '-' || e.key === '_') zoomButton(0.8);
+      else if (e.key === '0') fitAndReset();
+    };
+    const release = () => {
+      if (!spaceDown.current) return;
+      spaceDown.current = false;
+      if (!gesture.current) setCursor('');
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === ' ') release();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', release);
+    };
+  });
 
   return (
     <div className="board" ref={wrapRef}>
@@ -324,13 +394,18 @@ export function Board(props: BoardProps) {
         aria-label={`Game board: ${index.board.name}`}
       />
       <div className="zoom-controls">
-        <button type="button" aria-label="Zoom in" onClick={() => zoomButton(1.25)}>
+        <button type="button" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoomButton(1.25)}>
           +
         </button>
-        <button type="button" aria-label="Zoom out" onClick={() => zoomButton(0.8)}>
+        <button type="button" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoomButton(0.8)}>
           −
         </button>
-        <button type="button" aria-label="Fit board to screen" onClick={fitAndReset}>
+        <button
+          type="button"
+          aria-label="Fit board to screen"
+          title="Fit board to screen (0). Move the map: two-finger scroll, right-drag, space+drag, or the arrow keys."
+          onClick={fitAndReset}
+        >
           ⤢
         </button>
       </div>
