@@ -25,6 +25,7 @@ import {
   readWheel,
   screenToWorld,
   toWorld,
+  worldToScreen,
   zoomAt,
   type Camera,
   type Point,
@@ -45,6 +46,13 @@ export interface BoardProps {
   readonly onPlanPoint: (c: Coord, kind: 'start' | 'extend') => void;
   /** Cities to make flash, e.g. where a contract's goods come from and go to. */
   readonly highlight?: BoardHighlight | null;
+  /** Glide the view to this milepost whenever `key` changes (e.g. a move starts). */
+  readonly focus?: BoardFocus | null;
+}
+
+export interface BoardFocus {
+  readonly at: Coord;
+  readonly key: string;
 }
 
 export interface BoardHighlight {
@@ -103,6 +111,8 @@ export function Board(props: BoardProps) {
   const spaceDown = useRef(false);
   /** When the last touchpad scroll arrived (ms), to keep a gesture panning. */
   const lastTouchpad = useRef(0);
+  /** Bumped to cancel a running camera glide (the player took over). */
+  const glide = useRef(0);
 
   /* ---- sizing ---- */
   useEffect(() => {
@@ -122,11 +132,47 @@ export function Board(props: BoardProps) {
 
   const fit = useCallback(() => {
     if (size.w === 0 || size.h === 0) return;
-    // Keep the board clear of the floating action bar.
-    const bar = wrapRef.current?.parentElement?.querySelector('.action-bar');
-    const barH = bar ? bar.getBoundingClientRect().height + 16 : 0;
-    setCam(fitBoard(index.board, size.w, size.h, Math.min(48, size.w / 12), barH));
+    setCam(fitBoard(index.board, size.w, size.h, Math.min(48, size.w / 12), barHeight()));
   }, [index, size.w, size.h]);
+
+  /** Screen height the floating action bar covers, to keep things clear of it. */
+  const barHeight = (): number => {
+    const bar = wrapRef.current?.parentElement?.querySelector('.action-bar');
+    return bar ? bar.getBoundingClientRect().height + 16 : 0;
+  };
+
+  // Glide to the focus milepost when it changes, zooming in if the board is
+  // too far out to see the track around it.
+  const focusKey = props.focus?.key ?? null;
+  useEffect(() => {
+    const f = propsRef.current.focus;
+    const start = camRef.current;
+    if (!f || !start || size.w === 0) return;
+    const w = toWorld(f.at, index.board.layout ?? 'pointy');
+    const zoom = Math.max(start.zoom, Math.min(1, 26 / MILEPOST_SPACING));
+    const viewH = Math.max(1, size.h - barHeight());
+    const from = { x: start.x + size.w / 2 / start.zoom, y: start.y + viewH / 2 / start.zoom };
+    const token = ++glide.current;
+    userMoved.current = true;
+    const t0 = performance.now();
+    const DURATION = 550;
+    let raf = 0;
+    const step = (t: number): void => {
+      if (token !== glide.current) return;
+      const k = Math.min(1, (t - t0) / DURATION);
+      const e = 1 - Math.pow(1 - k, 3); // ease out
+      const z = start.zoom * Math.pow(zoom / start.zoom, e);
+      const cx = from.x + (w.x - from.x) * e;
+      const cy = from.y + (w.y - from.y) * e;
+      setCam({ zoom: z, x: cx - size.w / 2 / z, y: cy - viewH / 2 / z });
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+    // Only a new focus key starts a glide (or the first camera, after a
+    // reload mid-move); the rest is read when it does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey, size.w > 0, cam !== null]);
 
   // Fit when the board or the viewport changes (e.g. rotating a tablet),
   // until the player pans or zooms themselves.
@@ -191,6 +237,7 @@ export function Board(props: BoardProps) {
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'mouse' && e.button > 2) return;
+    glide.current++;
     try {
       // Keep receiving moves when a finger slides off the canvas.
       canvasRef.current?.setPointerCapture(e.pointerId);
@@ -312,6 +359,7 @@ export function Board(props: BoardProps) {
       const p = localPoint(e);
       const now = performance.now();
       const { intent, touchpad } = readWheel(e, now - lastTouchpad.current < 400);
+      glide.current++;
       if (touchpad) lastTouchpad.current = now;
       userMoved.current = true;
       if (intent.kind === 'pan') setCam((c) => (c ? panBy(c, intent.dx, intent.dy) : c));
@@ -352,6 +400,7 @@ export function Board(props: BoardProps) {
         return;
       }
       const dir = PAN[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      if (dir || e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0') glide.current++;
       if (dir) {
         e.preventDefault();
         const step = e.shiftKey ? 300 : 100;
@@ -379,6 +428,17 @@ export function Board(props: BoardProps) {
     };
   });
 
+  // A soft ring around the train of the player on turn (a DOM overlay, so the
+  // canvas need not redraw every frame).
+  const activeTrain = game.players[game.turn.player];
+  let pulse: React.CSSProperties | null = null;
+  if (cam && activeTrain?.train.at && !game.winner) {
+    const s = worldToScreen(cam, toWorld(activeTrain.train.at, index.board.layout ?? 'pointy'));
+    const unit = locoScale(cam.zoom) * cam.zoom; // screen px per drawing unit
+    const d = Math.round(unit * 30 * 2.1);
+    pulse = { left: s.x, top: s.y + LOCO_DROP * unit, width: d, height: d, ['--c' as string]: activeTrain.color };
+  }
+
   return (
     <div className="board" ref={wrapRef}>
       <canvas
@@ -393,6 +453,7 @@ export function Board(props: BoardProps) {
         role="img"
         aria-label={`Game board: ${index.board.name}`}
       />
+      {pulse && <div className="train-pulse" style={pulse} aria-hidden="true" />}
       <div className="zoom-controls">
         <button type="button" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoomButton(1.25)}>
           +
@@ -606,27 +667,25 @@ function draw(
     }
   }
 
-  // Trains.
-  game.players.forEach((pl, i) => {
-    if (!pl.train.at) return;
+  // Trains: locomotives, never smaller than LOCO_MIN_PX on screen. Trains
+  // sharing a milepost stand side by side.
+  const scale = locoScale(cam.zoom);
+  const together = new Map<string, number>();
+  for (const pl of game.players) if (pl.train.at) together.set(coordKey(pl.train.at), (together.get(coordKey(pl.train.at)) ?? 0) + 1);
+  const placed = new Map<string, number>();
+  for (const pl of game.players) {
+    if (!pl.train.at) continue;
+    const k = coordKey(pl.train.at);
+    const n = together.get(k) ?? 1;
+    const j = placed.get(k) ?? 0;
+    placed.set(k, j + 1);
     const c = toW(pl.train.at);
-    const offset = (i - (game.players.length - 1) / 2) * 6;
-    const w = 26;
-    const h = 16;
-    ctx.fillStyle = pl.color;
-    ctx.strokeStyle = '#05070a';
-    ctx.lineWidth = 2;
-    roundRect(ctx, c.x - w / 2 + offset, c.y - h / 2 + offset, w, h, 4);
-    ctx.fill();
-    ctx.stroke();
-    if (pl.train.load.length > 0) {
-      ctx.fillStyle = '#05070a';
-      ctx.font = `700 11px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(pl.train.load.length), c.x + offset, c.y + offset + 1);
-    }
-  });
+    const from = pl.train.from ? toW(pl.train.from) : null;
+    const facingLeft = !!from && from.x > c.x + 0.5;
+    // A little below the milepost, so the city's name above it stays readable.
+    const at = { x: c.x + (j - (n - 1) / 2) * 30 * scale, y: c.y + LOCO_DROP * scale - (n > 1 ? j * 6 * scale : 0) };
+    drawLoco(ctx, at, scale, pl.color, facingLeft, pl.train.load.length, px(1));
+  }
 
   if (p.highlight) drawHighlight(ctx, game, p.highlight, toW, px, time);
 
@@ -688,6 +747,104 @@ function line(ctx: CanvasRenderingContext2D, a: Point, b: Point): void {
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
+}
+
+/** Smallest locomotive on screen, in px (its height). */
+const LOCO_MIN_PX = 26;
+/** How far below its milepost a locomotive stands, in drawing units. */
+const LOCO_DROP = 8;
+/** Locomotive height in world units at normal zoom. */
+const LOCO_WORLD = 30;
+
+/** World units per locomotive drawing unit (the drawing is 30 units tall). */
+function locoScale(zoom: number): number {
+  return Math.max(LOCO_WORLD, LOCO_MIN_PX / zoom) / 30;
+}
+
+/**
+ * A locomotive in the player's colour: cab, boiler, chimney, wheels, with a
+ * dark halo and a light outline so it stands out on any terrain. Drawn in a
+ * 44 x 30 box around `at`, facing right unless `facingLeft`. A yellow badge
+ * shows how many loads it carries.
+ */
+function drawLoco(
+  ctx: CanvasRenderingContext2D,
+  at: Point,
+  scale: number,
+  color: string,
+  facingLeft: boolean,
+  loads: number,
+  onePx: number,
+): void {
+  const lw = onePx / scale; // 1 screen px in drawing units
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.scale(facingLeft ? -scale : scale, scale);
+
+  // Shadow on the ground.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(0, 14, 22, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const body = new Path2D();
+  body.rect(-19, -15, 15, 3); // cab roof
+  body.rect(-18, -12, 13, 18); // cab
+  body.roundRect(-6, -6, 21, 12, 5); // boiler
+  body.rect(8, -13, 5, 8); // chimney
+  body.rect(6, -15, 9, 2.5); // chimney cap
+  body.arc(1, -6, 3.2, Math.PI, 0); // dome
+  body.rect(-19, 6, 36, 4); // frame
+  body.moveTo(15, 6); // cowcatcher
+  body.lineTo(22, 11);
+  body.lineTo(15, 11);
+  body.closePath();
+
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(5, 7, 10, 0.9)';
+  ctx.lineWidth = 5 * lw;
+  ctx.stroke(body);
+  ctx.fillStyle = color;
+  ctx.fill(body);
+  ctx.strokeStyle = '#f5f7fa';
+  ctx.lineWidth = 1.5 * lw;
+  ctx.stroke(body);
+
+  // Cab window and boiler band.
+  ctx.fillStyle = 'rgba(230, 237, 243, 0.9)';
+  ctx.fillRect(-15, -9, 7, 5);
+  ctx.fillStyle = 'rgba(5, 7, 10, 0.35)';
+  ctx.fillRect(-6, 2, 21, 2);
+
+  // Wheels.
+  for (const x of [-13, -2, 9]) {
+    ctx.beginPath();
+    ctx.arc(x, 11, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#1a1f27';
+    ctx.fill();
+    ctx.strokeStyle = '#f5f7fa';
+    ctx.lineWidth = 1.2 * lw;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (loads > 0) {
+    // Upright, whichever way the train faces.
+    const bx = at.x + (facingLeft ? 16 : -16) * scale;
+    const by = at.y - 17 * scale;
+    ctx.beginPath();
+    ctx.arc(bx, by, 7 * scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = 1.5 * onePx;
+    ctx.stroke();
+    ctx.fillStyle = '#05070a';
+    ctx.font = `700 ${10 * scale}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(loads), bx, by + 0.5 * scale);
+  }
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

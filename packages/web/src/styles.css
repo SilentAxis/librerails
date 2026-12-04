@@ -390,3 +390,69 @@ dialog.menu::backdrop { background: rgb(0 0 0 / 0.55); }
 dialog.menu p { margin: 0; }
 .winner { flex-direction: column; }
 .winner-name { display: flex; align-items: center; gap: 10px; }
+
+/* ---- Turn cues ---- */
+
+/* Your turn: a gentle glow around the board in your colour. */
+.board-area.my-turn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 2px var(--turn-color), inset 0 0 28px 2px var(--turn-color);
+  animation: turn-glow 2.6s ease-in-out infinite;
+}
+@keyframes turn-glow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.85; }
+}
+.action-bar.mine { border-color: var(--turn-color); box-shadow: 0 0 0 1px var(--turn-color), 0 8px 30px rgba(0, 0, 0, 0.45); }
+
+/* At the start of each of your phases: a banner that fades away. */
+.phase-toast {
+  position: absolute;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgba(22, 27, 34, 0.94);
+  border: 2px solid var(--turn-color);
+  box-shadow: 0 0 24px var(--turn-color);
+  font-size: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: phase-toast 2.4s ease forwards;
+}
+@keyframes phase-toast {
+  0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+  12% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* The train of the player on turn: a ring that keeps spreading out. */
+.train-pulse {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid var(--c);
+  box-shadow: 0 0 12px var(--c);
+  pointer-events: none;
+  animation: train-pulse 1.8s ease-out infinite;
+}
+@keyframes train-pulse {
+  0% { transform: translate(-50%, -50%) scale(0.55); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(1.25); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-area.my-turn::after { animation: none; opacity: 0.6; }
+  .train-pulse { animation: none; opacity: 0.8; }
+  .phase-toast { animation-duration: 3s; }
+}

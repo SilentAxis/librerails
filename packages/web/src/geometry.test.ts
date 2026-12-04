@@ -31,6 +31,8 @@ describe('readWheel', () => {
     expect(r.intent.kind).toBe('zoom');
     if (r.intent.kind === 'zoom') expect(r.intent.factor).toBeLessThan(1);
     expect(readWheel(wheel({ deltaY: -3, deltaMode: 1 }), false).intent.kind).toBe('zoom');
+    // A notch on a scaled (e.g. 150%) display is not a whole number of pixels.
+    expect(readWheel(wheel({ deltaY: 199.99999439 }), false).intent.kind).toBe('zoom');
   });
 
   it('zooms on a pinch (ctrl+wheel), in bounded steps', () => {
