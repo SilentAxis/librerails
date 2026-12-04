@@ -13,11 +13,22 @@ export interface GeoData {
   readonly land: readonly (readonly (readonly number[])[])[];
   readonly lakes: readonly (readonly (readonly number[])[])[];
   readonly rivers: readonly (readonly number[])[];
+  /**
+   * More rivers, from a second file: each line with its Natural Earth scale
+   * rank (0 for the biggest rivers, up to 12 for the smallest).
+   */
+  readonly riverDetail?: RiverDetail;
   /** Borders between countries, and between states or provinces. */
   readonly borders: readonly (readonly number[])[];
   readonly states: readonly (readonly number[])[];
   /** `[name, lat, lon, population, country, state]`, most populous first. */
   readonly places: readonly (readonly [string, number, number, number, string, string])[];
+}
+
+export interface RiverDetail {
+  readonly rivers: readonly (readonly number[])[];
+  /** `ranks[i]` is the scale rank of `rivers[i]`. */
+  readonly ranks: readonly number[];
 }
 
 /** A latitude/longitude box, in degrees. `west < east` (no crossing of the 180° line). */

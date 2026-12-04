@@ -3,7 +3,8 @@
 """
 Pack Natural Earth data (public domain, https://www.naturalearthdata.com) into
 packages/web/public/geo/world.json, the geography the map editor builds
-real-world boards from.
+real-world boards from, and packages/web/public/geo/rivers.json, the detailed
+rivers it adds when it has them.
 
 Download these GeoJSON files (for example from
 https://github.com/nvkelso/natural-earth-vector/tree/master/geojson) into one
@@ -13,7 +14,14 @@ folder, then run:
 
   ne_50m_land, ne_50m_lakes, ne_50m_rivers_lake_centerlines,
   ne_50m_admin_0_boundary_lines_land, ne_50m_admin_1_states_provinces_lines,
-  ne_10m_populated_places_simple
+  ne_10m_populated_places_simple,
+  ne_10m_rivers_lake_centerlines, ne_10m_rivers_north_america,
+  ne_10m_rivers_europe, ne_10m_rivers_australia (the rivers.json files; any
+  that are missing are left out)
+
+rivers.json is written beside world.json. Each river line keeps Natural
+Earth's scale rank (0 for the biggest rivers, up to 12 for the small ones in
+the regional files), so the editor can choose how many to draw.
 
 Coordinates are rounded to 0.01 degree (about 1 km) and stored as integers.
 """
@@ -71,3 +79,24 @@ doc = {
 s = json.dumps(doc, separators=(',', ':'), ensure_ascii=False)
 open(out, 'w', encoding='utf8').write(s)
 print(len(s), {k: len(v) for k, v in doc.items() if isinstance(v, list)})
+
+RIVER_FILES = ['ne_10m_rivers_lake_centerlines', 'ne_10m_rivers_north_america',
+               'ne_10m_rivers_europe', 'ne_10m_rivers_australia']
+detail, ranks = [], []
+for n in RIVER_FILES:
+    if not os.path.exists(os.path.join(src, n + '.geojson')):
+        print('no', n, '(left out)')
+        continue
+    for f in load(n):
+        rank = int(f['properties'].get('scalerank') or 0)
+        for l in lines([f]):
+            detail.append(l); ranks.append(rank)
+rdoc = {
+    'source': 'Natural Earth (public domain), naturalearthdata.com; packed by LibreRails',
+    'scale': Q,
+    'rivers': detail,
+    'ranks': ranks,
+}
+rs = json.dumps(rdoc, separators=(',', ':'))
+open(os.path.join(os.path.dirname(out), 'rivers.json'), 'w', encoding='utf8').write(rs)
+print(len(rs), {'rivers': len(detail)})

@@ -88,6 +88,10 @@ with tests.
   fighting, as cards in the contract deck, fitted to each map; on by default,
   the host can turn them off.
 - ✅ Major cities drawn as red octagons, to stand out.
+- ✅ More detail on real-region maps: hills judged against the region itself,
+  so gentle country shows its own hills (a choice; world-standard hills are
+  still there), and detailed rivers, with more of them the closer the
+  mileposts are (or as many as you choose).
 - ✅ More terrain: hot desert, cold desert and tundra. Real-region maps get
   them from our own table of the world's deserts and the Arctic tree line;
   the editor can paint them anywhere. Classic rules price deserts like clear

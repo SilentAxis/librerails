@@ -41,7 +41,21 @@ export interface RealMapOptions {
   readonly stateBorders?: boolean;
   /** Turn flat land in deserts and past the tree line into desert and tundra (default true). */
   readonly climate?: boolean;
+  /**
+   * How hills and mountains are judged: `'real'` (the default) by world
+   * standards, so gentle country is plain; `'local'` against the rest of the
+   * region too, so its own hilliest ground shows (never fewer hills than real).
+   */
+  readonly relief?: Relief;
+  /**
+   * Draw rivers up to this Natural Earth scale rank from `geo.riverDetail`
+   * (0 the biggest rivers, 12 the smallest); without it, or without detailed
+   * rivers, the plain `geo.rivers` are drawn.
+   */
+  readonly riverRank?: number;
 }
+
+export type Relief = 'real' | 'local';
 
 export interface RealMapResult {
   /** The map, with water mileposts kept so the editor can paint them; `forPlay` strips them. */
@@ -135,8 +149,40 @@ export function spacingFor(box: GeoBox, target: number): number {
  * The wider apart mileposts are, the more ground each spans and the bigger
  * its spread anyway, so the thresholds grow with `spacingKm` (set for 50 km).
  */
-export function classifyTerrain(samples: readonly number[], spacingKm = 50): Terrain {
-  if (samples.length === 0) return 'plain';
+export function classifyTerrain(
+  samples: readonly number[],
+  spacingKm = 50,
+  limits: ReliefLimits = REAL_LIMITS,
+): Terrain {
+  const g = groundOf(samples, spacingKm);
+  return g ? terrainOf(g, limits) : 'plain';
+}
+
+/** One milepost's ground: highest point, mean height, and spread (scaled to 50 km mileposts). */
+export interface Ground {
+  readonly hi: number;
+  readonly mean: number;
+  readonly relief: number;
+}
+
+/** How much spread (metres, at 50 km spacing) makes a hill and a mountain. */
+export interface ReliefLimits {
+  readonly hill: number;
+  readonly mountain: number;
+}
+
+export const REAL_LIMITS: ReliefLimits = { hill: 350, mountain: 800 };
+
+/**
+ * The least spread that can count as a hill or mountain however flat the
+ * region is: smaller wrinkles are not worth a higher building cost.
+ */
+const LOCAL_FLOOR: ReliefLimits = { hill: 120, mountain: 300 };
+/** The share of a region's land, roughest first, that local relief makes hill or rougher, and mountain. */
+const LOCAL_SHARE = { hill: 0.3, mountain: 0.06 };
+
+export function groundOf(samples: readonly number[], spacingKm = 50): Ground | null {
+  if (samples.length === 0) return null;
   let lo = Infinity;
   let hi = -Infinity;
   let sum = 0;
@@ -145,13 +191,33 @@ export function classifyTerrain(samples: readonly number[], spacingKm = 50): Ter
     hi = Math.max(hi, e);
     sum += e;
   }
-  const mean = sum / samples.length;
   const f = Math.min(2.5, Math.max(0.6, Math.sqrt(spacingKm / 50)));
-  const relief = (hi - Math.max(0, lo)) / f;
+  return { hi, mean: sum / samples.length, relief: (hi - Math.max(0, lo)) / f };
+}
+
+export function terrainOf(g: Ground, limits: ReliefLimits = REAL_LIMITS): Terrain {
+  const { hi, mean, relief } = g;
   if (hi > 3800 || (relief > 1500 && mean > 1500)) return 'alpine';
-  if (relief > 800 || (mean > 2500 && relief > 400)) return 'mountain';
-  if (relief > 350 || mean > 2000) return 'hill';
+  if (relief > limits.mountain || (mean > 2500 && relief > 400)) return 'mountain';
+  if (relief > limits.hill || mean > 2000) return 'hill';
   return 'plain';
+}
+
+/**
+ * Limits for local relief: set so the roughest part of the region's land is
+ * hill and the roughest few mileposts mountain, but never above the real
+ * limits (rugged regions come out as they would anyway) nor below a floor
+ * (truly flat regions stay flat).
+ */
+export function localLimits(reliefs: readonly number[]): ReliefLimits {
+  if (reliefs.length === 0) return REAL_LIMITS;
+  const sorted = [...reliefs].sort((a, b) => a - b);
+  const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * (1 - share)))]!;
+  const pick = (share: number, floor: number, real: number) => Math.min(real, Math.max(floor, at(share)));
+  return {
+    hill: pick(LOCAL_SHARE.hill, LOCAL_FLOOR.hill, REAL_LIMITS.hill),
+    mountain: pick(LOCAL_SHARE.mountain, LOCAL_FLOOR.mountain, REAL_LIMITS.mountain),
+  };
 }
 
 /**
@@ -231,6 +297,24 @@ function projectLines(
   }
 }
 
+/**
+ * How many rivers suit a board, as the most scale rank to keep: every river
+ * when mileposts are close, fewer as they spread out, so that small rivers do
+ * not cross most links (each crossing is a bridge to pay for).
+ */
+export function defaultRiverRank(spacingKm: number): number {
+  if (spacingKm <= 35) return 12;
+  if (spacingKm <= 80) return 9;
+  return 6;
+}
+
+/** The river lines to draw: detailed ones up to `rank` if there are any, else the plain set. */
+export function riversFor(geo: GeoData, rank: number | undefined): readonly (readonly number[])[] {
+  const d = geo.riverDetail;
+  if (rank === undefined || !d) return geo.rivers;
+  return d.rivers.filter((_, i) => (d.ranks[i] ?? 0) <= rank);
+}
+
 /* ---------------- the generator ---------------- */
 
 export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResult {
@@ -283,6 +367,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     q: number;
     r: number;
     terrain: Terrain;
+    ground?: Ground;
     city?: LrMilepost['city'];
   }
   const cells = new Map<string, Cell>();
@@ -293,22 +378,29 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
       const ar = row.r + shiftR;
       const { lat, lon } = grid.toLatLon(aq, ar);
       const isLand = land.contains(lat, lon) && !lakes.contains(lat, lon);
-      let terrain: Terrain = 'water';
-      if (isLand) {
-        terrain = 'plain';
-        if (opts.elevation) {
-          const samples: number[] = [];
-          const c = grid.toKm(aq, ar);
-          for (const [dx, dy] of SAMPLE_OFFSETS) {
-            const p = proj.inverse(c.x + dx * s, c.y + dy * s);
-            const e = opts.elevation(p.lat, p.lon);
-            if (e !== undefined) samples.push(e);
-          }
-          terrain = classifyTerrain(samples, s);
+      let ground: Ground | undefined;
+      if (isLand && opts.elevation) {
+        const samples: number[] = [];
+        const c = grid.toKm(aq, ar);
+        for (const [dx, dy] of SAMPLE_OFFSETS) {
+          const p = proj.inverse(c.x + dx * s, c.y + dy * s);
+          const e = opts.elevation(p.lat, p.lon);
+          if (e !== undefined) samples.push(e);
         }
-        if (opts.climate !== false) terrain = withClimate(terrain, climateAt(lat, lon));
+        ground = groundOf(samples, s) ?? undefined;
       }
-      cells.set(key(aq, ar), { q: aq, r: ar, terrain });
+      cells.set(key(aq, ar), { q: aq, r: ar, terrain: isLand ? 'plain' : 'water', ground });
+    }
+  }
+  // Terrain, once all the land's ground is known (local relief needs all of it).
+  const grounds = [...cells.values()].flatMap((c) => (c.ground ? [c.ground.relief] : []));
+  const limits = opts.relief === 'local' ? localLimits(grounds) : REAL_LIMITS;
+  for (const c of cells.values()) {
+    if (c.terrain === 'water') continue;
+    if (c.ground) c.terrain = terrainOf(c.ground, limits);
+    if (opts.climate !== false) {
+      const { lat, lon } = grid.toLatLon(c.q, c.r);
+      c.terrain = withClimate(c.terrain, climateAt(lat, lon));
     }
   }
 
@@ -428,7 +520,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   const step = s / 5;
   for (const poly of geo.land) projectLines(poly, geo.scale, grid, inBoard, 'coast', features, step);
   for (const poly of geo.lakes) projectLines(poly, geo.scale, grid, inBoard, 'lake', features, step);
-  projectLines(geo.rivers, geo.scale, grid, inBoard, 'river', features, step);
+  projectLines(riversFor(geo, opts.riverRank), geo.scale, grid, inBoard, 'river', features, step);
   projectLines(geo.borders, geo.scale, grid, inBoard, 'border', features, step);
   if (opts.stateBorders !== false) projectLines(geo.states, geo.scale, grid, inBoard, 'border', features, step);
 

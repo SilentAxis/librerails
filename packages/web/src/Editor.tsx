@@ -21,6 +21,7 @@ import {
 } from '@librerails/core';
 import {
   checkBox,
+  defaultRiverRank,
   forPlay,
   generateRealMap,
   gridSize,
@@ -35,6 +36,8 @@ import {
   type GeoData,
   type LrCard,
   type LrCity,
+  type Relief,
+  type RiverDetail,
   type TileFetcher,
 } from '@librerails/mapfmt';
 import { Board, type BoardFocus } from './Board';
@@ -70,13 +73,34 @@ const SERVER_ID_KEY = 'librerails:editor-server-id';
 
 let geoPromise: Promise<GeoData> | null = null;
 function loadGeo(): Promise<GeoData> {
-  geoPromise ??= fetch('/geo/world.json').then((r) => {
-    if (!r.ok) throw new Error(`could not load the world map (${r.status})`);
-    return r.json() as Promise<GeoData>;
-  });
+  geoPromise ??= Promise.all([
+    fetch('/geo/world.json').then((r) => {
+      if (!r.ok) throw new Error(`could not load the world map (${r.status})`);
+      return r.json() as Promise<GeoData>;
+    }),
+    loadRiverDetail(),
+  ]).then(([geo, detail]) => (detail && detail.scale === geo.scale ? { ...geo, riverDetail: detail } : geo));
   geoPromise.catch(() => (geoPromise = null));
   return geoPromise;
 }
+
+/** The detailed rivers; without them maps get only the big rivers. */
+async function loadRiverDetail(): Promise<(RiverDetail & { scale: number }) | null> {
+  try {
+    const r = await fetch('/geo/rivers.json');
+    if (!r.ok) return null;
+    return (await r.json()) as RiverDetail & { scale: number };
+  } catch {
+    return null;
+  }
+}
+
+/** How many rivers to draw: the most Natural Earth scale rank kept. */
+const RIVER_LEVELS: readonly { rank: number; label: string }[] = [
+  { rank: 6, label: 'Only the big rivers' },
+  { rank: 9, label: 'Big and medium rivers' },
+  { rank: 12, label: 'All rivers, small ones too' },
+];
 
 function useGeo(): { geo: GeoData | null; error: string | null } {
   const [geo, setGeo] = useState<GeoData | null>(null);
@@ -267,6 +291,9 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
   const [useElevation, setUseElevation] = useState(true);
   const [stateBorders, setStateBorders] = useState(true);
   const [climate, setClimate] = useState(true);
+  const [relief, setRelief] = useState<Relief>('local');
+  /** The most river rank to keep, or 0 to choose by the spacing. */
+  const [riverChoice, setRiverChoice] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blank, setBlank] = useState({ cols: 50, rows: 34 });
@@ -274,6 +301,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
   const boxProblem = box ? checkBox(box) : null;
   const spacing = box && !boxProblem ? spacingFor(box, target) : null;
   const total = box && spacing ? gridSize(box, spacing) : 0;
+  const riverRank = riverChoice || (spacing ? defaultRiverRank(spacing) : 12);
 
   const pickPreset = (i: number) => {
     const p = PRESETS[i];
@@ -313,6 +341,8 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
         elevation,
         stateBorders,
         climate,
+        relief,
+        riverRank,
         ...(autoCities ? {} : { cities }),
       });
       if (result.warnings.length + warnings.length > 0) {
@@ -427,6 +457,28 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
           <label className="check">
             <input type="checkbox" checked={useElevation} onChange={(e) => setUseElevation(e.target.checked)} />
             Hills and mountains from elevation data
+          </label>
+          {useElevation && (
+            <label className="field">
+              <span>Hills</span>
+              <select value={relief} onChange={(e) => setRelief(e.target.value as Relief)}>
+                <option value="local">Show this region’s own hills</option>
+                <option value="real">Only hills that are big by world standards</option>
+              </select>
+            </label>
+          )}
+          <label className="field">
+            <span>Rivers</span>
+            <select value={riverChoice} disabled={!!geo && !geo.riverDetail} onChange={(e) => setRiverChoice(Number(e.target.value))}>
+              <option value={0}>
+                Automatic: {RIVER_LEVELS.find((l) => l.rank === riverRank)?.label.toLowerCase() ?? 'by size'}
+              </option>
+              {RIVER_LEVELS.map((l) => (
+                <option key={l.rank} value={l.rank}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="check">
             <input type="checkbox" checked={stateBorders} onChange={(e) => setStateBorders(e.target.checked)} />
