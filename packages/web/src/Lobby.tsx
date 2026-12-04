@@ -3,7 +3,10 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { GameConnection } from './net';
-import { RULESETS, rulesetById } from '@librerails/core';
+import { BOT_LEVELS, RULESETS, rulesetById } from '@librerails/core';
+import type { BotLevel } from '@librerails/core';
+
+export const LEVEL_NAME: Record<BotLevel, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
 const NAME_KEY = 'librerails:name';
 
@@ -136,6 +139,7 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
   const [joinName, setJoinName] = useState(name);
   const [localName, setLocalName] = useState('');
   const [copied, setCopied] = useState(false);
+  const [botLevel, setBotLevel] = useState<BotLevel>('normal');
   const room = conn.room;
   if (!room) return <main className="screen"><div className="card">Loading room…</div></main>;
 
@@ -188,7 +192,7 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
                 <span className="grow">
                   {s.name}
                   {s.id === room.host && <span className="badge">host</span>}
-                  {s.bot && <span className="badge bot">computer</span>}
+                  {s.bot && <span className="badge bot">computer · {LEVEL_NAME[s.botLevel ?? 'normal'].toLowerCase()}</span>}
                   {mine && <span className="badge mine">you</span>}
                 </span>
                 {!s.bot && (
@@ -245,9 +249,18 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
           </form>
         )}
         {holdsHost && (
-          <button type="button" className="secondary" onClick={conn.addBot} disabled={full}>
-            Add computer player
-          </button>
+          <div className="row-form">
+            <select value={botLevel} onChange={(e) => setBotLevel(e.target.value as BotLevel)} aria-label="Computer level">
+              {BOT_LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {LEVEL_NAME[l]}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="secondary" onClick={() => conn.addBot(botLevel)} disabled={full}>
+              Add computer player
+            </button>
+          </div>
         )}
         <p className="hint">
           Friends can join from their own phone or computer with the invite link. Players added on this device take

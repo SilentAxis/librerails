@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { describe, expect, it } from 'vitest';
-import { BOT_TURN_ACTION_LIMIT, chooseBotAction } from './ai.js';
+import { BOT_LEVELS, BOT_TURN_ACTION_LIMIT, chooseBotAction, type BotLevel } from './ai.js';
 import { generateDemandDeck } from './demand.js';
 import { createGame } from './game.js';
 import { reduce } from './reduce.js';
@@ -49,7 +49,7 @@ function newGame(players: number, seed: number, ruleset?: Ruleset): GameState {
 }
 
 /** Let bots play every seat until someone wins or `maxTurns` pass. */
-function playOut(start: GameState, maxTurns: number) {
+function playOut(start: GameState, maxTurns: number, levels: readonly BotLevel[] = []) {
   let s = start;
   let turns = 0;
   let deliveries = 0;
@@ -57,23 +57,32 @@ function playOut(start: GameState, maxTurns: number) {
   let enRoute = 0;
   let actionsThisTurn = 0;
   let longestTurn = 0;
+  // Turns in a row a player did nothing at all but end its phases.
+  const idle: number[] = [];
+  const busy: boolean[] = [];
+  let longestIdle = 0;
   while (!s.winner && turns < maxTurns) {
-    const action = chooseBotAction(s);
+    const action = chooseBotAction(s, levels[s.turn.player] ?? 'normal');
     expect(action, 'a bot always has an action until the game ends').not.toBeNull();
     const r = reduce(s, action!);
     if (!r.ok) throw new Error(`bot chose an illegal action ${JSON.stringify(action)}: ${r.error}`);
+    if (action!.type !== 'END_PHASE') busy[s.turn.player] = true;
     if (action!.type === 'UNLOAD') deliveries++;
     if (action!.type === 'UNLOAD' && s.turn.phase === 'move') enRoute++;
     if (action!.type === 'DROP_LOAD') drops++;
     actionsThisTurn++;
-    if (r.state.turn.player !== s.turn.player) {
+    if (r.state.turn.player !== s.turn.player || r.state.turn.round !== s.turn.round) {
+      const p = s.turn.player;
+      idle[p] = busy[p] ? 0 : (idle[p] ?? 0) + 1;
+      longestIdle = Math.max(longestIdle, idle[p]!);
+      busy[p] = false;
       turns++;
       longestTurn = Math.max(longestTurn, actionsThisTurn);
       actionsThisTurn = 0;
     }
     s = r.state;
   }
-  return { state: s, turns, deliveries, drops, enRoute, longestTurn };
+  return { state: s, turns, deliveries, drops, enRoute, longestTurn, longestIdle };
 }
 
 // These play whole games, which takes a few seconds on a slow CI runner.
@@ -112,6 +121,51 @@ describe('chooseBotAction', { timeout: 60_000 }, () => {
       expect(state.winner, `seed ${seed} after ${turns} turns`).not.toBeNull();
       expect(longestTurn).toBeLessThan(BOT_TURN_ACTION_LIMIT / 4);
     }
+  });
+
+  it('never sits idle, at any level', () => {
+    for (const seed of [4, 8]) {
+      const { state, longestIdle } = playOut(newGame(3, seed, CLASSIC_RULESET), 1500, BOT_LEVELS);
+      expect(state.winner, `seed ${seed}`).not.toBeNull();
+      expect(longestIdle, `seed ${seed}`).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('joins up its own track when the train sits on a different piece', () => {
+    // Under the classic rules track may start at any major city, so a bot can
+    // own two separate pieces. The train is on the Anvil piece; the only job
+    // (glass from Dune to Cove) starts on the other piece. The bot must not
+    // treat Dune as already reachable.
+    const base = newGame(1, 3, CLASSIC_RULESET);
+    const me = base.players[0]!;
+    const seg = (a: [number, number], b: [number, number]) => ({ a: { q: a[0], r: a[1] }, b: { q: b[0], r: b[1] }, owner: me.id });
+    const state: GameState = {
+      ...base,
+      track: [seg([1, 1], [2, 1]), seg([12, 12], [11, 12])],
+      players: [{ ...me, cash: 200, hand: [{ id: 'x', offers: [{ commodity: 'glass', city: 'Cove', payout: 40 }] }], train: { tier: 0, at: { q: 1, r: 1 }, from: null, load: [] } }],
+      turn: { ...base.turn, round: 5, seq: 0, phase: 'build', spentThisTurn: 0, majorBuilds: 0, acted: true },
+    };
+    const a = chooseBotAction(state);
+    expect(a?.type).toBe('BUILD_TRACK');
+    if (a?.type !== 'BUILD_TRACK') return;
+    const piece = new Set(['1,1', '2,1']);
+    expect(piece.has(`${a.a.q},${a.a.r}`) || piece.has(`${a.b.q},${a.b.r}`), JSON.stringify(a)).toBe(true);
+  });
+
+  it('plays better at higher levels', () => {
+    // Over several seeds and seatings, hard finishes ahead of easy on cash.
+    let hardAhead = 0;
+    let games = 0;
+    for (const seed of [21, 22, 23]) {
+      for (const seats of [['easy', 'hard'], ['hard', 'easy']] as const) {
+        const { state } = playOut(newGame(2, seed, CLASSIC_RULESET), 1500, seats);
+        const cash = (l: BotLevel) => state.players[seats.indexOf(l as never)]!.cash;
+        const won = state.winner ? seats[state.players.findIndex((p) => p.id === state.winner)] : null;
+        if (won === 'hard' || (won === null && cash('hard') > cash('easy'))) hardAhead++;
+        games++;
+      }
+    }
+    expect(hardAhead).toBeGreaterThanOrEqual(games - 1);
   });
 
   it('is deterministic', () => {

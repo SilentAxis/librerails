@@ -272,6 +272,15 @@ describe('Hub: computer players and quitting', () => {
     expect(a.last('RoomState')!.room.seats.map((x) => x.name)).toEqual(['Ada', 'Bob']);
   });
 
+  it('adds computer players at a chosen level', () => {
+    const { a, send, roomId } = room(true);
+    send(a, { type: 'AddBot', roomId, level: 'hard' });
+    const seats = a.last('RoomState')!.room.seats;
+    expect(seats.map((x) => x.botLevel)).toEqual([undefined, 'normal', 'hard']);
+    send(a, { type: 'AddBot', roomId, level: 'genius' } as never);
+    expect(a.last('Error')?.error).toMatch(/level/);
+  });
+
   it('plays the computer seat’s turn and hands back to the person', () => {
     const { a, send, roomId, hub } = room(true);
     send(a, { type: 'StartGame', roomId, seed: 3 });
