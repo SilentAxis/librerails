@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Board } from './types.js';
-import { generateDemandDeck } from './demand.js';
+import { buildDemandDeck, generateDemandDeck, landDistances } from './demand.js';
 
 const board: Board = {
   id: 'b',
@@ -53,5 +53,102 @@ describe('generateDemandDeck', () => {
   it('returns an empty deck when the board has no commodities', () => {
     const empty: Board = { id: 'e', name: 'E', mileposts: [{ coord: { q: 0, r: 0 }, terrain: 'plain' }] };
     expect(generateDemandDeck(empty)).toEqual([]);
+  });
+});
+
+/** A row of land q=0..length-1; cities at the given q's. */
+function row(length: number, cities: Record<number, { name: string; produces: string[] }>, gaps: number[] = []): Board {
+  return {
+    id: 'row',
+    name: 'Row',
+    mileposts: Array.from({ length }, (_, q) => q)
+      .filter((q) => !gaps.includes(q))
+      .map((q) => ({
+        coord: { q, r: 0 },
+        terrain: 'plain' as const,
+        ...(cities[q] ? { city: { name: cities[q]!.name, size: 'small' as const, produces: cities[q]!.produces, great: false } } : {}),
+      })),
+  };
+}
+
+describe('payouts by distance', () => {
+  const line = row(31, {
+    0: { name: 'Mine', produces: ['coal'] },
+    5: { name: 'Near', produces: [] },
+    30: { name: 'Far', produces: [] },
+  });
+
+  it('pays more for a long haul than a short one', () => {
+    const deck = generateDemandDeck(line, { seed: 7, size: 60, offersPerCard: 1 });
+    const near = deck.flatMap((c) => c.offers).filter((o) => o.city === 'Near');
+    const far = deck.flatMap((c) => c.offers).filter((o) => o.city === 'Far');
+    expect(near.length).toBeGreaterThan(0);
+    expect(far.length).toBeGreaterThan(0);
+    expect(Math.max(...near.map((o) => o.payout))).toBeLessThan(Math.min(...far.map((o) => o.payout)));
+    for (const o of [...near, ...far]) {
+      expect(o.payout).toBeGreaterThanOrEqual(10);
+      expect(o.payout).toBeLessThanOrEqual(48);
+    }
+  });
+
+  it('can pay a fixed rate per milepost', () => {
+    const deck = generateDemandDeck(line, { seed: 2, size: 30, offersPerCard: 1, perMilepost: 2, minPayout: 1 });
+    for (const o of deck.flatMap((c) => c.offers)) {
+      const d = o.city === 'Near' ? 5 : 30;
+      expect(o.payout).toBeGreaterThanOrEqual(Math.round(2 * d * 0.9));
+      expect(o.payout).toBeLessThanOrEqual(Math.round(2 * d * 1.1));
+    }
+  });
+
+  it('measures over land, not across water', () => {
+    // A gap in the row: no land route, so the straight line is used, stretched.
+    const split = row(12, { 0: { name: 'Mine', produces: ['coal'] }, 11: { name: 'Port', produces: [] } }, [5]);
+    expect(landDistances(split, [{ q: 0, r: 0 }]).has('11,0')).toBe(false);
+    expect(landDistances(line, [{ q: 0, r: 0 }]).get('30,0')).toBe(30);
+    expect(generateDemandDeck(split, { seed: 1, size: 3 }).length).toBe(3);
+  });
+
+  it('prefers hauls of three or more mileposts', () => {
+    const b = row(10, {
+      0: { name: 'Farm', produces: ['corn'] },
+      1: { name: 'Next', produces: [] },
+      9: { name: 'Town', produces: [] },
+    });
+    const offers = generateDemandDeck(b, { seed: 4, size: 20 }).flatMap((c) => c.offers);
+    expect(offers.every((o) => o.city === 'Town')).toBe(true);
+  });
+
+  it('asks for different goods on one card when it can', () => {
+    for (const card of generateDemandDeck(board, { seed: 9, size: 20, offersPerCard: 3 })) {
+      expect(new Set(card.offers.map((o) => o.commodity)).size).toBe(3);
+    }
+  });
+});
+
+describe('buildDemandDeck', () => {
+  const written = [
+    { id: 'g1', offers: [{ commodity: 'steel', city: 'C', payout: 30 }] },
+    { id: 'x', offers: [{ commodity: 'grain', city: 'A', payout: 20 }] },
+  ];
+
+  it('generates a deck of the default size for a map without a card set', () => {
+    expect(buildDemandDeck(board, 1, 30)).toHaveLength(30);
+  });
+
+  it('uses only the written cards when the map gives no generator settings', () => {
+    expect(buildDemandDeck({ ...board, demand: { cards: written } }, 1, 30)).toEqual(written);
+  });
+
+  it('tops written cards up to the generated size, with unique ids', () => {
+    const deck = buildDemandDeck({ ...board, demand: { cards: written, generate: { size: 10 } } }, 1, 30);
+    expect(deck).toHaveLength(10);
+    expect(deck.slice(0, 2)).toEqual(written);
+    expect(new Set(deck.map((c) => c.id)).size).toBe(10);
+  });
+
+  it('follows the map generator settings', () => {
+    const deck = buildDemandDeck({ ...board, demand: { generate: { size: 5, offersPerCard: 2 } } }, 1, 30);
+    expect(deck).toHaveLength(5);
+    expect(deck.every((c) => c.offers.length === 2)).toBe(true);
   });
 });

@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import type { Board, BoardLayout, CitySize, MapFeature, MapFeatureKind, Milepost, Terrain } from '@librerails/core';
+import type {
+  Board,
+  BoardDemand,
+  BoardLayout,
+  CitySize,
+  DemandCard,
+  DemandSettings,
+  MapFeature,
+  MapFeatureKind,
+  Milepost,
+  Terrain,
+} from '@librerails/core';
 
 /**
  * The native LibreRails map format: a small, documented JSON document. Content
@@ -37,6 +48,27 @@ export interface LrMapFile {
   readonly mileposts: readonly LrMilepost[];
   /** Coastlines, lake shores, rivers and borders to draw (no rules yet). */
   readonly features?: readonly LrFeature[];
+  /** The map's card set: written cards, generator settings, or both. */
+  readonly demand?: LrDemand;
+}
+
+export interface LrOffer {
+  readonly commodity: string;
+  /** Name of a city on this map. */
+  readonly city: string;
+  readonly payout: number;
+}
+
+export interface LrCard {
+  readonly id: string;
+  readonly offers: readonly LrOffer[];
+}
+
+export interface LrDemand {
+  /** Cards written by hand. Alone, they are the whole deck. */
+  readonly cards?: readonly LrCard[];
+  /** Generated cards; with written cards, they top the deck up to `size`. */
+  readonly generate?: DemandSettings;
 }
 
 export interface LrFeature {
@@ -57,6 +89,76 @@ function fail(msg: string): never {
 function asRecord(v: unknown, what: string): Record<string, unknown> {
   if (typeof v !== 'object' || v === null) fail(`${what} must be an object`);
   return v as Record<string, unknown>;
+}
+
+const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const count = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max;
+
+function parseGenerate(raw: unknown): DemandSettings {
+  const g = asRecord(raw, 'demand.generate');
+  const out: { -readonly [K in keyof DemandSettings]: DemandSettings[K] } = {};
+  if (g['size'] !== undefined) {
+    if (!count(g['size'], 2000)) fail('demand.generate.size must be a whole number from 1 to 2000');
+    out.size = g['size'];
+  }
+  if (g['offersPerCard'] !== undefined) {
+    if (!count(g['offersPerCard'], 6)) fail('demand.generate.offersPerCard must be a whole number from 1 to 6');
+    out.offersPerCard = g['offersPerCard'];
+  }
+  for (const k of ['minPayout', 'maxPayout', 'perMilepost'] as const) {
+    if (g[k] === undefined) continue;
+    if (!positive(g[k])) fail(`demand.generate.${k} must be a positive number`);
+    out[k] = g[k] as number;
+  }
+  if (out.minPayout !== undefined && out.maxPayout !== undefined && out.minPayout > out.maxPayout) {
+    fail('demand.generate.minPayout is above maxPayout');
+  }
+  return out;
+}
+
+/**
+ * Check the map's card set against its mileposts: every offer names a city on
+ * the map, and a good some city there produces (else it could never be met).
+ */
+function parseDemand(raw: unknown, mileposts: readonly Milepost[]): BoardDemand {
+  const d = asRecord(raw, 'demand');
+  const cities = new Set<string>();
+  const goods = new Set<string>();
+  for (const m of mileposts) {
+    if (!m.city) continue;
+    cities.add(m.city.name);
+    for (const g of m.city.produces) goods.add(g);
+  }
+  let cards: DemandCard[] | undefined;
+  if (d['cards'] !== undefined) {
+    if (!Array.isArray(d['cards'])) fail('demand.cards must be an array');
+    const ids = new Set<string>();
+    cards = (d['cards'] as unknown[]).map((rawCard, i) => {
+      const c = asRecord(rawCard, `demand.cards[${i}]`);
+      const id = c['id'];
+      if (typeof id !== 'string' || id === '') fail(`demand.cards[${i}] needs an id`);
+      if (ids.has(id)) fail(`demand.cards has two cards with id "${id}"`);
+      ids.add(id);
+      const offers = c['offers'];
+      if (!Array.isArray(offers) || offers.length === 0) fail(`demand.cards[${i}] needs at least one offer`);
+      return {
+        id,
+        offers: (offers as unknown[]).map((rawOffer, j) => {
+          const o = asRecord(rawOffer, `demand.cards[${i}].offers[${j}]`);
+          const where = `demand.cards[${i}].offers[${j}]`;
+          if (typeof o['city'] !== 'string' || !cities.has(o['city'])) fail(`${where} names no city on this map`);
+          if (typeof o['commodity'] !== 'string' || !goods.has(o['commodity'])) {
+            fail(`${where} asks for "${String(o['commodity'])}", which no city on this map produces`);
+          }
+          if (!positive(o['payout'])) fail(`${where} needs a positive payout`);
+          return { commodity: o['commodity'], city: o['city'], payout: o['payout'] };
+        }),
+      };
+    });
+  }
+  const generate = d['generate'] === undefined ? undefined : parseGenerate(d['generate']);
+  if (!generate && (!cards || cards.length === 0)) fail('demand needs cards or generate settings');
+  return { ...(cards && cards.length > 0 ? { cards } : {}), ...(generate ? { generate } : {}) };
 }
 
 /** Parse and validate an untrusted JSON value into an engine Board. */
@@ -118,12 +220,15 @@ export function parseLrMap(json: unknown): Board {
     });
   }
 
+  const demand = root['demand'] === undefined ? undefined : parseDemand(root['demand'], mileposts);
+
   return {
     id: root['id'],
     name: root['name'],
     mileposts,
     ...(layout === 'flat' ? { layout } : {}),
     ...(features && features.length > 0 ? { features } : {}),
+    ...(demand ? { demand } : {}),
   };
 }
 
@@ -151,5 +256,20 @@ export function serializeBoard(
     ...(board.features && board.features.length > 0
       ? { features: board.features.map((f) => ({ kind: f.kind, path: f.path })) }
       : {}),
+    ...(board.demand ? { demand: serializeDemand(board.demand) } : {}),
+  };
+}
+
+function serializeDemand(d: BoardDemand): LrDemand {
+  return {
+    ...(d.cards && d.cards.length > 0
+      ? {
+          cards: d.cards.map((c) => ({
+            id: c.id,
+            offers: c.offers.map((o) => ({ commodity: o.commodity, city: o.city, payout: o.payout })),
+          })),
+        }
+      : {}),
+    ...(d.generate ? { generate: { ...d.generate } } : {}),
   };
 }
