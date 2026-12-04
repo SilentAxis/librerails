@@ -100,8 +100,9 @@ export function readWheel(e: WheelInput, touchpadRecently: boolean): { intent: W
     return { intent: { kind: 'zoom', factor: Math.exp(-step * 0.01) }, touchpad: touchpadRecently };
   }
   if (e.shiftKey) return { intent: { kind: 'pan', dx: -(dx || dy), dy: 0 }, touchpad: touchpadRecently };
-  const touchpad =
-    touchpadRecently || dx !== 0 || (e.deltaMode === 0 && (Math.abs(dy) < 40 || !Number.isInteger(dy)));
+  // Not "is it a whole number": on a scaled display a mouse notch arrives as
+  // e.g. 199.99999 px.
+  const touchpad = touchpadRecently || dx !== 0 || (e.deltaMode === 0 && Math.abs(dy) < 40);
   if (touchpad) return { intent: { kind: 'pan', dx: -dx, dy: -dy }, touchpad };
   return { intent: { kind: 'zoom', factor: Math.exp(-dy * 0.0015) }, touchpad };
 }
