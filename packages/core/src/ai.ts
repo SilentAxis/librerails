@@ -549,8 +549,13 @@ function movePhase(v: View, plan: Plan | null): Action | null {
   const behind = state.ruleset.reverseOnlyAtCity && !v.info.byKey.get(coordKey(here))?.city ? (me.train.from ?? null) : null;
   const path = drivePath(v, here, waypoint.coord, behind) ?? (behind ? drivePath(v, here, null, behind) : null);
   if (!path || path.length < 2) return null;
-  const a: Action = { type: 'MOVE_TRAIN', player: id, path: path.slice(0, left + 1) };
-  return legal(state, a) ? a : null;
+  // As far as it may go: a blizzard slows the train, and a closed area stops
+  // it at the edge to wait.
+  for (let n = Math.min(path.length, left + 1); n >= 2; n--) {
+    const a: Action = { type: 'MOVE_TRAIN', player: id, path: path.slice(0, n) };
+    if (legal(state, a)) return a;
+  }
+  return null;
 }
 
 /** Best payout in hand for a commodity (0 if no card wants it). */

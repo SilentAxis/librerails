@@ -55,19 +55,23 @@ export function createGame(opts: CreateGameOptions): GameState {
   rngState = shuffled.state;
   const deck = shuffled.items;
 
-  // Deal hands round-robin from the top of the shuffled deck.
+  // Deal hands round-robin from the top of the shuffled deck. Disasters are
+  // not dealt: they stay in the deck, to strike when drawn in play.
+  const contracts = deck.filter((c) => !c.disaster);
   const hands: DemandCard[][] = opts.players.map(() => []);
+  const dealt = new Set<DemandCard>();
   let top = 0;
   for (let k = 0; k < ruleset.handSize; k++) {
     for (let p = 0; p < opts.players.length; p++) {
-      const card = deck[top];
+      const card = contracts[top];
       if (card) {
         hands[p]!.push(card);
+        dealt.add(card);
         top++;
       }
     }
   }
-  const remaining = deck.slice(top);
+  const remaining = deck.filter((c) => !dealt.has(c));
 
   const players: Player[] = opts.players.map((np, i) => ({
     id: asPlayerId(np.id),

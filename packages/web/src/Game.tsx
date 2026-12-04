@@ -15,6 +15,7 @@ import {
 } from '@librerails/core';
 import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type BoardFocus, type BoardHighlight, type PlanMode } from './Board';
+import { DisasterNews, DisasterStrip } from './Disasters';
 import { BoardIndex } from './geometry';
 import type { GameConnection } from './net';
 import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute } from './planner';
@@ -65,10 +66,15 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 
   // Each of my turns' moves starts with the view on my train.
   const turnKey = `${active.id}/${game.turn.round ?? 0}/${game.turn.seq ?? 0}`;
-  const focus = useMemo<BoardFocus | null>(
+  const trainFocus = useMemo<BoardFocus | null>(
     () => (myTurn && phase === 'move' && trainAt ? { at: trainAt, key: `${turnKey}/move` } : null),
     [myTurn, phase, trainAt, turnKey],
   );
+  // "Show me" on a disaster glides there, until the next turn or phase.
+  const [lookAt, setLookAt] = useState<BoardFocus | null>(null);
+  useEffect(() => setLookAt(null), [turnKey, phase]);
+  const look = useCallback((at: Coord) => setLookAt({ at, key: `look/${at.q},${at.r}/${Date.now()}` }), []);
+  const focus = lookAt ?? trainFocus;
   const turnStyle = { ['--turn-color' as string]: active.color } as React.CSSProperties;
 
   const onPlanPoint = useCallback(
@@ -166,6 +172,8 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           highlight={highlight}
           focus={focus}
         />
+        <DisasterStrip game={game} mine={conn.seats} derailedNow={myTurn && !!game.turn.noMove} onLook={look} />
+        {!game.winner && <DisasterNews game={game} mine={conn.seats} onLook={look} />}
         {myTurn && !game.winner && (
           <div key={`${turnKey}/${phase}`} className="phase-toast" role="status">
             <span>{conn.seats.length > 1 ? `${active.name}’s turn` : 'Your turn'}</span>

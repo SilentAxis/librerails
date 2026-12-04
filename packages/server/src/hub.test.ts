@@ -481,7 +481,21 @@ describe("a map's own card set", () => {
     room.addSeat('Bo');
     const game = room.start(board, 3);
     if (!game.ok) throw new Error(game.error);
-    const dealt = [...game.value.players.flatMap((p) => p.hand), ...game.value.demandDeck];
+    const dealt = [...game.value.players.flatMap((p) => p.hand), ...game.value.demandDeck].filter((c) => !c.disaster);
     expect(dealt.map((c) => c.id).sort()).toEqual(cards.map((c) => c.id).sort());
+  });
+
+  it('adds disaster cards to the deck unless the room turns them off', () => {
+    const board = loadBuiltinBoard('demo-loop');
+    const play = (disasters: boolean) => {
+      const room = Room.create('ABCDEF', 'demo-loop', new Date(0), 'classic', disasters);
+      room.addSeat('Ada');
+      const game = room.start(board, 3);
+      if (!game.ok) throw new Error(game.error);
+      expect(room.view(new Set()).disasters).toBe(disasters);
+      return game.value.demandDeck.filter((c) => c.disaster).length;
+    };
+    expect(play(true)).toBeGreaterThan(0);
+    expect(play(false)).toBe(0);
   });
 });

@@ -127,7 +127,35 @@ export interface DemandOffer {
 
 export interface DemandCard {
   readonly id: string;
+  /** What the card pays for; empty on a disaster card. */
   readonly offers: readonly DemandOffer[];
+  /** A disaster card: it strikes when drawn, instead of going into a hand. */
+  readonly disaster?: Disaster;
+}
+
+/* ------------------------------------------------------------------ */
+/* Disasters                                                           */
+/* ------------------------------------------------------------------ */
+
+export type DisasterKind = 'blizzard' | 'sandstorm' | 'flood' | 'derailment' | 'strike' | 'conflict';
+
+/** A disaster strikes the mileposts within `radius` steps of a city. */
+export interface Disaster {
+  readonly kind: DisasterKind;
+  readonly city: string;
+  readonly center: Coord;
+  readonly radius: number;
+}
+
+/** A disaster that has struck and lasts until the turn of the player who drew it comes round again. */
+export interface ActiveDisaster {
+  readonly cardId: string;
+  readonly disaster: Disaster;
+  readonly drawnBy: PlayerId;
+  /** Track segments it destroyed, with their owners (to tell players). */
+  readonly destroyed?: readonly TrackSegment[];
+  /** Players whose trains it derailed. */
+  readonly derailed?: readonly PlayerId[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -158,6 +186,8 @@ export interface Player {
   readonly cash: number;
   readonly hand: readonly DemandCard[];
   readonly train: Train;
+  /** Derailed: the train misses its next move. */
+  readonly derailed?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,8 +260,10 @@ export interface TurnState {
   readonly phase: TurnPhase;
   /** Money spent building/upgrading this turn (capped by the build budget). */
   readonly spentThisTurn: number;
-  /** Mileposts moved this turn (capped by the train's speed). */
+  /** Mileposts moved this turn (capped by the train's speed); a milepost in a blizzard counts twice. */
   readonly movedThisTurn: number;
+  /** The train was derailed and cannot move this turn. */
+  readonly noMove?: boolean;
 }
 
 export interface GameState {
@@ -250,4 +282,6 @@ export interface GameState {
   readonly finishers?: readonly PlayerId[];
   /** How far the wealth goal has risen after tied finishes. */
   readonly wealthGoalRaise?: number;
+  /** Disasters in force, oldest first. */
+  readonly disasters?: readonly ActiveDisaster[];
 }

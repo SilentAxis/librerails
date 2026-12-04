@@ -84,6 +84,10 @@ with tests.
 - ✅ Trace over a picture in the editor: pin two places on it to where they
   are on the board and it is moved, turned and sized to match; the picture
   stays in the browser.
+- ✅ Disasters: blizzards, sandstorms, floods, derailments, strikes and
+  fighting, as cards in the contract deck, fitted to each map; on by default,
+  the host can turn them off.
+- ✅ Major cities drawn as red octagons, to stand out.
 - ✅ More terrain: hot desert, cold desert and tundra. Real-region maps get
   them from our own table of the world's deserts and the Arctic tree line;
   the editor can paint them anywhere. Classic rules price deserts like clear

@@ -14,8 +14,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Coord, GameState, MapFeatureKind, Milepost, PlayerId } from '@librerails/core';
-import { coordKey, sameCoord } from '@librerails/core';
+import type { Coord, DisasterKind, GameState, MapFeatureKind, Milepost, PlayerId } from '@librerails/core';
+import { coordKey, disasterArea, sameCoord } from '@librerails/core';
 import {
   BoardIndex,
   fitBoard,
@@ -91,6 +91,19 @@ const TERRAIN_FILL: Record<string, string> = {
   tundra: '#6f8c88',
   water: '#183a55',
 };
+
+/** Disaster areas on the board (see also --disaster colours in the stylesheet). */
+export const DISASTER_COLOR: Record<DisasterKind, string> = {
+  blizzard: '#dce8ff',
+  sandstorm: '#f0b74a',
+  flood: '#3d8bff',
+  derailment: '#ff8a3d',
+  strike: '#c77dff',
+  conflict: '#ff4a4a',
+};
+const DISASTER_TINT: Record<DisasterKind, string> = Object.fromEntries(
+  Object.entries(DISASTER_COLOR).map(([k, c]) => [k, `${c}55`]),
+) as Record<DisasterKind, string>;
 
 /** How each kind of map line is drawn: colour, width in screen px, dashes. */
 const FEATURE_STYLE: Record<MapFeatureKind, { color: string; width: number; dash?: number[]; under?: string }> = {
@@ -558,6 +571,15 @@ function draw(
     ctx.fill();
   }
 
+  // Disasters in force: their ground, washed in the disaster's colour.
+  for (const { disaster } of game.disasters ?? []) {
+    ctx.fillStyle = DISASTER_TINT[disaster.kind];
+    for (const m of disasterArea(game.board, disaster)) {
+      hexPath(ctx, toW(m.coord), HEX_SIZE * 0.97, layout === 'flat');
+      ctx.fill();
+    }
+  }
+
   // A picture to trace, over the terrain and under everything else.
   if (p.underlay) {
     ctx.save();
@@ -658,8 +680,24 @@ function draw(
     const c = toW(m.coord);
     const isPlanEnd = p.plan.length > 0 && sameCoord(p.plan[p.plan.length - 1]!, m.coord);
     const isHover = hover !== null && sameCoord(hover, m.coord);
-    if (m.city) {
-      const r = m.city.size === 'major' ? 15 : m.city.size === 'medium' ? 12 : 10;
+    if (m.city?.size === 'major') {
+      // Major cities stand out: a red octagon with a light rim (gold when
+      // great), never smaller than about 20 screen pixels across.
+      const r = Math.max(19, px(10));
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i * Math.PI) / 4;
+        if (i === 0) ctx.moveTo(c.x + r * Math.cos(a), c.y + r * Math.sin(a));
+        else ctx.lineTo(c.x + r * Math.cos(a), c.y + r * Math.sin(a));
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#d7263d';
+      ctx.fill();
+      ctx.lineWidth = Math.max(m.city.great ? 4 : 2.5, px(m.city.great ? 2.5 : 1.5));
+      ctx.strokeStyle = m.city.great ? '#ffd166' : '#f2f4f7';
+      ctx.stroke();
+    } else if (m.city) {
+      const r = m.city.size === 'medium' ? 12 : 10;
       ctx.beginPath();
       ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
       ctx.fillStyle = '#d9dee5';

@@ -30,7 +30,7 @@ export interface GameConnection {
   readonly seats: readonly string[];
   readonly error: string | null;
   readonly chat: readonly ChatLine[];
-  createRoom(mapId: string, firstName: string, rulesetId?: string): void;
+  createRoom(mapId: string, firstName: string, rulesetId?: string, disasters?: boolean): void;
   joinRoom(roomId: string, name: string): void;
   leaveSeat(seat: string): void;
   /** Host, in the lobby. */
@@ -256,9 +256,14 @@ export function useGameConnection(): GameConnection {
       seats,
       error,
       chat,
-      createRoom(mapId, firstName, rulesetId) {
+      createRoom(mapId, firstName, rulesetId, disasters) {
         pendingNames.current = [firstName];
-        send({ type: 'CreateRoom', mapId, ...(rulesetId ? { rulesetId } : {}) });
+        send({
+          type: 'CreateRoom',
+          mapId,
+          ...(rulesetId ? { rulesetId } : {}),
+          ...(disasters !== undefined ? { disasters } : {}),
+        });
       },
       joinRoom(id, name) {
         const entering = id !== roomRef.current;

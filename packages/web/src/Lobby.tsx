@@ -9,6 +9,7 @@ import type { BotLevel } from '@librerails/core';
 export const LEVEL_NAME: Record<BotLevel, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
 const NAME_KEY = 'librerails:name';
+const DISASTERS_KEY = 'librerails:disasters';
 
 interface MapInfo {
   readonly id: string;
@@ -51,12 +52,13 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
   const ownMaps = maps.filter((m) => !m.custom);
   const playerMaps = maps.filter((m) => m.custom);
   const [rulesetId, setRulesetId] = useState(RULESETS[0]!.id!);
+  const [disasters, setDisasters] = useState(() => localStorage.getItem(DISASTERS_KEY) !== 'off');
   const validName = name.trim().length > 0;
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
 
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim(), rulesetId);
+    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim(), rulesetId, disasters);
   };
   const join = (e: FormEvent) => {
     e.preventDefault();
@@ -111,6 +113,17 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
                 </option>
               ))}
             </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={disasters}
+              onChange={(e) => {
+                setDisasters(e.target.checked);
+                localStorage.setItem(DISASTERS_KEY, e.target.checked ? 'on' : 'off');
+              }}
+            />
+            Disasters: blizzards, floods, derailments, strikes and fighting
           </label>
           {maps.find((m) => m.id === chosenMap)?.imported && (
             <p className="notice" role="note">
@@ -196,7 +209,9 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
           <div>
             <div className="muted">Room</div>
             <div className="room-code">{room.id}</div>
-            <div className="muted">Rules: {rulesetById(room.rulesetId).name}</div>
+            <div className="muted">
+              Rules: {rulesetById(room.rulesetId).name}; disasters {room.disasters ? 'on' : 'off'}
+            </div>
           </div>
           <button type="button" className="secondary" onClick={() => void share()}>
             {copied ? 'Link copied' : 'Invite'}

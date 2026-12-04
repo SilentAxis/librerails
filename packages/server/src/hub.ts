@@ -117,7 +117,7 @@ export class Hub {
   private dispatch(conn: Conn, st: ConnState, msg: ClientMessage): string | void {
     switch (msg.type) {
       case 'CreateRoom':
-        return this.createRoom(conn, msg.mapId, msg.rulesetId);
+        return this.createRoom(conn, msg.mapId, msg.rulesetId, msg.disasters ?? true);
       case 'JoinRoom':
         return this.joinRoom(conn, st, msg);
       case 'LeaveSeat':
@@ -144,7 +144,7 @@ export class Hub {
     }
   }
 
-  private createRoom(conn: Conn, mapId: string, rulesetId?: string): string | void {
+  private createRoom(conn: Conn, mapId: string, rulesetId?: string, disasters = true): string | void {
     if (this.rooms.size >= this.maxRooms) return 'the server is full';
     try {
       this.opts.loadBoard(mapId);
@@ -154,7 +154,7 @@ export class Hub {
     let id = newRoomId();
     while (this.rooms.has(id)) id = newRoomId();
     if (rulesetId !== undefined && !RULESETS.some((r) => r.id === rulesetId)) return `unknown rules: ${rulesetId}`;
-    const room = Room.create(id, mapId, this.now(), rulesetId);
+    const room = Room.create(id, mapId, this.now(), rulesetId, disasters);
     this.rooms.set(id, room);
     this.holders.set(id, new Map());
     this.persist(room);

@@ -66,11 +66,37 @@ at least $250 cash has finished. The round is played out so everyone has the
 same number of turns; then the finisher with the most cash wins. If finishers
 tie on cash, the goal rises by $50 and play continues.
 
-**Not yet implemented.** Random events (floods, derailments, strikes and the
-like) and the edition's optional variants other than fast trains; a city's
+**Not yet implemented.** The edition's optional variants other than fast
+trains; a city's
 multi-milepost "belt" area; lake-channel crossings (the importer does not
 find them yet); and the rule that track may never cut a player off from a
 city it has the right to enter.
+
+## Disasters
+
+Every rule version can play with disasters; the host chooses when creating
+the room (on by default). The set is LibreRails' own.
+
+Disaster cards are shuffled into the contract deck, about one card in ten.
+They are never dealt at the start. When a player draws one (after a
+delivery, or when trading in their hand), it strikes at once, goes to the
+bottom of the deck, and the player draws again until they get a contract.
+
+Each card names a city and strikes the mileposts within a few steps of it.
+It lasts until the turn of the player who drew it comes round again:
+
+| disaster | what it does |
+| --- | --- |
+| Blizzard | No track may be built on tundra, mountain or alpine ground in the area; a train going into such a milepost uses two of its moves. |
+| Sandstorm | No track may be built in hot or cold desert in the area, and no train may go into it. |
+| Flood | Bridges (segments crossing a river) in the area are washed away; no bridge may be built there. |
+| Derailment | Every train in the area loses a load and misses its owner's next move. |
+| Strike | No goods are loaded or delivered at cities in the area. |
+| Fighting | Bridges in the area are blown up and trains there derail; no train may go into the area and no track may be built in it. |
+
+Destroyed track is gone: its owner may build it again once the disaster is
+over. A map only gets the disasters that fit it: blizzards near snowy
+ground, sandstorms near desert, floods near bridges.
 
 ## House rules
 
