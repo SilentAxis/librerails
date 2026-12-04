@@ -9,10 +9,14 @@ import { PolygonSet } from './geodata.js';
 import {
   checkBox,
   classifyTerrain,
+  defaultRiverRank,
   forPlay,
   generateRealMap,
   GeoGrid,
   gridSize,
+  localLimits,
+  REAL_LIMITS,
+  riversFor,
   spacingFor,
 } from './generate.js';
 import { azimuthalEqualArea } from './projection.js';
@@ -97,6 +101,21 @@ describe('terrain from elevation', () => {
     // Mileposts far apart span more ground: the same spread is gentler there.
     expect(classifyTerrain([0, 600], 50)).toBe('hill');
     expect(classifyTerrain([0, 600], 200)).toBe('plain');
+  });
+
+  it('judges local relief against the region, between a floor and the real limits', () => {
+    // Gentle country: spreads of 0 to 290 m. The roughest 30% become hills.
+    const gentle = Array.from({ length: 30 }, (_, i) => i * 10);
+    const l = localLimits(gentle);
+    expect(l.hill).toBe(210);
+    expect(l.hill).toBeLessThan(REAL_LIMITS.hill);
+    expect(classifyTerrain([200, 420], 50, l)).toBe('hill');
+    expect(classifyTerrain([200, 420], 50)).toBe('plain');
+    // Flat country stays flat: the floor.
+    expect(localLimits(gentle.map((x) => x / 10)).hill).toBe(120);
+    // Rugged country comes out as it would anyway.
+    expect(localLimits(gentle.map((x) => x * 10))).toEqual(REAL_LIMITS);
+    expect(localLimits([])).toEqual(REAL_LIMITS);
   });
 
   it('decodes terrarium pixels and finds tiles', () => {
@@ -184,6 +203,36 @@ describe('generateRealMap', () => {
         expect(f.path[i + 1]!).toBeLessThan(Math.max(...rs) + 2);
       }
     }
+  });
+
+  it('draws more rivers by rank from the detailed set, and fewer when spread out', () => {
+    const small = [-8, 6, 8, 6].map((v) => v * 100);
+    const detailed: GeoData = {
+      ...geo,
+      riverDetail: { rivers: [geo.rivers[0]!, [-8, 8, 8, 8].map((v) => v * 100), small], ranks: [2, 8, 11] },
+    };
+    expect(riversFor(detailed, undefined)).toBe(geo.rivers);
+    expect(riversFor(geo, 12)).toBe(geo.rivers);
+    expect(riversFor(detailed, 6)).toHaveLength(1);
+    expect(riversFor(detailed, 9)).toHaveLength(2);
+    expect(riversFor(detailed, 12)).toHaveLength(3);
+    const rivers = (rank: number) =>
+      generateRealMap(detailed, { ...opts, riverRank: rank }).map.features!.filter((f) => f.kind === 'river').length;
+    expect(rivers(12)).toBeGreaterThan(rivers(6));
+    expect(defaultRiverRank(15)).toBe(12);
+    expect(defaultRiverRank(60)).toBe(9);
+    expect(defaultRiverRank(120)).toBe(6);
+  });
+
+  it('shows gentle hills with local relief', () => {
+    // Rolling ground everywhere, a little rougher in the east.
+    const rolling = (lat: number, lon: number) => 200 + (lon > 3 ? 150 : 60) * Math.sin(lat * 40) * Math.sin(lon * 40);
+    const hills = (relief: 'real' | 'local') =>
+      generateRealMap(geo, { ...opts, spacingKm: 60, elevation: rolling, relief }).map.mileposts.filter(
+        (m) => m.terrain === 'hill',
+      ).length;
+    expect(hills('real')).toBe(0);
+    expect(hills('local')).toBeGreaterThan(0);
   });
 
   it('turns tiny islands into water and uses elevation for terrain', () => {
