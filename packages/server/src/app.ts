@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import { extname, join, resolve, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Hub } from './hub.js';
@@ -28,6 +29,9 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
+/** Text files worth compressing. */
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg']);
+
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': MIME['.json']! });
   res.end(JSON.stringify(body));
@@ -37,13 +41,30 @@ export function createApp(opts: AppOptions): { server: Server; wss: WebSocketSer
   const { hub } = opts;
   const publicDir = resolve(opts.publicDir);
 
-  async function serveStatic(urlPath: string, res: ServerResponse): Promise<void> {
+  /** Gzipped text files, kept while the file is unchanged. */
+  const gzipped = new Map<string, { mtime: number; body: Buffer }>();
+
+  async function serveStatic(urlPath: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const target = resolve(publicDir, '.' + (urlPath === '/' ? '/index.html' : urlPath));
     const inside = target.startsWith(publicDir + sep);
     try {
       if (!inside) throw new Error('outside public dir');
+      const ext = extname(target);
+      const type = MIME[ext] ?? 'application/octet-stream';
+      const wantsGzip = String(req.headers['accept-encoding'] ?? '').split(',').some((e) => e.trim().startsWith('gzip'));
+      if (wantsGzip && COMPRESSIBLE.has(ext)) {
+        const { mtimeMs } = await stat(target);
+        let hit = gzipped.get(target);
+        if (!hit || hit.mtime !== mtimeMs) {
+          hit = { mtime: mtimeMs, body: gzipSync(await readFile(target)) };
+          gzipped.set(target, hit);
+        }
+        res.writeHead(200, { 'content-type': type, 'content-encoding': 'gzip', vary: 'accept-encoding' });
+        res.end(hit.body);
+        return;
+      }
       const body = await readFile(target);
-      res.writeHead(200, { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' });
+      res.writeHead(200, { 'content-type': type });
       res.end(body);
     } catch {
       // SPA fallback.
@@ -76,7 +97,7 @@ export function createApp(opts: AppOptions): { server: Server; wss: WebSocketSer
       return json(res, 200, room.view(new Set()));
     }
     if (urlPath.startsWith('/api/')) return json(res, 404, { error: 'not found' });
-    return serveStatic(urlPath, res);
+    return serveStatic(urlPath, req, res);
   }
 
   const server = createServer((req, res) => {

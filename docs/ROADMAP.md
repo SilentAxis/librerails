@@ -73,9 +73,15 @@ with tests.
   the land distance from the nearest producer.
 - ✅ Regional goods: our own table of what real places produce, to suggest
   what a city makes on a real-world map.
-- Next: a map editor in the browser: start from a real region (open geographic
-  data, not Google Maps), or trace over a picture; paint terrain, place
-  cities, edit the card set; save on the server.
+- ✅ Map editor in the browser (`/editor`): lay a board out from any real
+  region (Natural Earth coastlines, lakes, rivers, borders and cities;
+  hills and mountains from open elevation data), or start from a blank sea;
+  paint terrain, place and edit cities and their goods (with suggestions for
+  the area), write contracts or tune the generated ones, deal a sample hand,
+  undo and redo; drafts are kept in the browser, maps download as `.lrmap`.
+  Major cities go on the biggest landmass, and the editor refuses a map whose
+  great cities cannot all be joined (no ferries yet).
+- Next: trace over a picture of a map; save maps on the server and play them.
 - Still to do: several original, CC-BY-SA maps; difficulty levels; letting the
   host hand a seat whose player has gone offline to the computer; spectating;
   match history; accessibility pass; i18n.

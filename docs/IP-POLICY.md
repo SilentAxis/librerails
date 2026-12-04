@@ -45,6 +45,15 @@ published map product.
 - ❌ We do **not** copy the creative *selection + arrangement* of a specific
   published map (its exact city set, commodity placement, and demand economy).
 
+## The map editor and real geography
+
+The editor builds boards from **public-domain and open data** only: Natural
+Earth for coastlines, rivers, borders and city locations, and open elevation
+tiles for terrain. It does not use Google Maps or any other source whose terms
+forbid copying their map data. The choice of cities, goods and contracts on a
+map made with it is the map maker's own, and the regional goods table it
+suggests from is our own writing.
+
 ## The map importer (interoperability)
 
 LibreRails includes a map importer so that a user who **already legally owns**

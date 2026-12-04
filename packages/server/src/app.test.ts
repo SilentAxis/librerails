@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { listBuiltinMaps, loadBuiltinBoard } from '@librerails/mapfmt';
@@ -15,11 +18,11 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function start() {
+async function start(publicDir = '/nonexistent') {
   const hub = new Hub({ store: new MemorySnapshotStore(), loadBoard: loadBuiltinBoard });
   const { server, wss } = createApp({
     hub,
-    publicDir: '/nonexistent',
+    publicDir,
     listMaps: listBuiltinMaps,
     heartbeatMs: 0,
   });
@@ -58,6 +61,24 @@ async function client(url: string) {
 }
 
 describe('HTTP + WebSocket transport', () => {
+  it('serves static files, gzipped when the client accepts it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lr-public-'));
+    mkdirSync(join(dir, 'geo'));
+    const data = JSON.stringify({ land: Array.from({ length: 2000 }, (_, i) => i) });
+    writeFileSync(join(dir, 'geo', 'world.json'), data);
+    writeFileSync(join(dir, 'index.html'), '<!doctype html>');
+    const { base } = await start(dir);
+    const res = await fetch(`${base}/geo/world.json`, { headers: { 'accept-encoding': 'gzip' } });
+    expect(res.headers.get('content-encoding')).toBe('gzip');
+    expect(res.headers.get('content-type')).toMatch(/json/);
+    expect(await res.text()).toBe(data); // fetch undoes the gzip
+    const again = await fetch(`${base}/geo/world.json`, { headers: { 'accept-encoding': 'gzip' } });
+    expect(await again.text()).toBe(data);
+    const plain = await fetch(`${base}/geo/world.json`, { headers: { 'accept-encoding': 'identity' } });
+    expect(plain.headers.get('content-encoding')).toBeNull();
+    expect(await plain.text()).toBe(data);
+  });
+
   it('serves health, maps and room info', async () => {
     const { base } = await start();
     expect(await (await fetch(`${base}/healthz`)).json()).toEqual({ ok: true, rooms: 0 });

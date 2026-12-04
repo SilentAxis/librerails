@@ -11,6 +11,15 @@ version. See [`LICENSE`](LICENSE).
 Bundled content assets (maps, art, text) are licensed CC-BY-SA-4.0 unless noted
 otherwise; see [`docs/LICENSING.md`](docs/LICENSING.md).
 
+## Third-party data
+
+- **Natural Earth** (public domain, naturalearthdata.com): coastlines, lakes,
+  rivers, borders and populated places, packed into
+  `packages/web/public/geo/world.json` by `scripts/pack-natural-earth.py`.
+- **Terrain Tiles on AWS** (open data): the map editor fetches elevation tiles
+  while it lays out a board; none are bundled. Their sources include SRTM,
+  GMTED2010 and ETOPO1; maps made from them carry that credit.
+
 ## Independence / non-affiliation
 
 LibreRails is an independent, clean-room implementation of the crayon-rail

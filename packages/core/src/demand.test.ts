@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Board } from './types.js';
-import { buildDemandDeck, generateDemandDeck, landDistances } from './demand.js';
+import { buildDemandDeck, generateDemandDeck, landDistances, payoutFor } from './demand.js';
 
 const board: Board = {
   id: 'b',
@@ -89,6 +89,16 @@ describe('payouts by distance', () => {
       expect(o.payout).toBeGreaterThanOrEqual(10);
       expect(o.payout).toBeLessThanOrEqual(48);
     }
+  });
+
+  it('suggests a payout for a written card', () => {
+    const near = payoutFor(line, 'coal', 'Near')!;
+    const far = payoutFor(line, 'coal', 'Far')!;
+    expect(near).toBeLessThan(far);
+    expect(far).toBeLessThanOrEqual(48);
+    expect(payoutFor(line, 'coal', 'Far', { perMilepost: 2, minPayout: 1 })).toBe(60);
+    expect(payoutFor(line, 'coal', 'Mine')).toBeUndefined();
+    expect(payoutFor(line, 'gold', 'Far')).toBeUndefined();
   });
 
   it('can pay a fixed rate per milepost', () => {

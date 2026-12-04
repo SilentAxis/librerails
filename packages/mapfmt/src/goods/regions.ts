@@ -49,7 +49,7 @@ export const PRODUCING_AREAS: readonly ProducingArea[] = [
   a('North Carolina', 35.8, -78.8, 250, ['Tobacco', 'Textiles', 'Pork']),
   a('Georgia and Alabama', 32.5, -84.5, 280, ['Cotton', 'Poultry', 'Peanuts', 'Timber']),
   a('Birmingham', 33.5, -86.8, 100, ['Steel', 'Iron Ore']),
-  a('Florida', 28.0, -81.7, 250, ['Citrus', 'Sugar']),
+  a('Florida', 27.8, -81.6, 380, ['Citrus', 'Sugar']),
   a('Mississippi Delta', 33.5, -90.7, 200, ['Cotton', 'Rice']),
   a('Louisiana', 30.5, -91.5, 220, ['Chemicals', 'Rice', 'Sugar']),
   a('Houston', 29.8, -95.2, 200, ['Oil', 'Chemicals']),
