@@ -21,6 +21,9 @@ export const DEFAULT_TERRAIN_COST: Readonly<Record<Terrain, number>> = {
   hill: 3,
   mountain: 5,
   alpine: 7,
+  'hot-desert': 2,
+  'cold-desert': 2,
+  tundra: 3,
   water: 0,
 };
 
@@ -55,7 +58,8 @@ export const CLASSIC_RULESET: Ruleset = {
   greatCitiesToWin: 6,
   wealthGoal: 250,
   trainTiers: DEFAULT_TRAIN_TIERS,
-  terrainCost: { plain: 1, forest: 1, hill: 2, mountain: 2, alpine: 2, water: 0 },
+  // Deserts are open ground; tundra is frozen and boggy, priced like a mountain.
+  terrainCost: { plain: 1, forest: 1, hill: 2, mountain: 2, alpine: 2, 'hot-desert': 1, 'cold-desert': 1, tundra: 2, water: 0 },
   riverCrossingCost: 2,
   phases: ['move', 'build'],
   initialBuildTurns: 2,
@@ -114,9 +118,10 @@ export function trainUpgradeCost(from: TrainTier, to: TrainTier): number {
 /** What building into a milepost costs (before any bridge): a city's own price, else its terrain's. */
 export function buildCostInto(ruleset: Ruleset, m: Milepost): number {
   const c = m.city ? ruleset.cityCost?.[m.city.size] : undefined;
-  return Math.max(1, c ?? ruleset.terrainCost[m.terrain]);
+  return Math.max(1, c ?? terrainBuildCost(ruleset, m.terrain));
 }
 
+/** A terrain's build cost; one a ruleset (say, from an older saved game) does not price costs like plain. */
 export function terrainBuildCost(ruleset: Ruleset, terrain: Terrain): number {
-  return ruleset.terrainCost[terrain];
+  return ruleset.terrainCost[terrain] ?? ruleset.terrainCost.plain;
 }

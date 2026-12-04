@@ -41,8 +41,8 @@ player has already built to. Each segment costs the milepost it is built to:
 
 | building to | cost |
 | --- | --- |
-| clear milepost | $1 |
-| mountain | $2 |
+| clear milepost, hot or cold desert | $1 |
+| mountain, tundra | $2 |
 | small or medium city | $3 |
 | major city | $5 |
 | across a river | +$2 |
@@ -86,8 +86,8 @@ first player to connect the map's great cities and reach the wealth goal wins.
 
 - The map is a grid of **mileposts** (nodes). Adjacent mileposts can be joined by
   a **track segment**.
-- Each milepost has a **terrain**: plain, forest, hill, mountain, alpine, or
-  water. Terrain sets the **cost to build** a segment reaching it.
+- Each milepost has a **terrain**: plain, forest, hill, mountain, alpine, hot
+  desert, cold desert, tundra, or water. Terrain sets the **cost to build** a segment reaching it.
 - Some mileposts are **cities**, classified as *small*, *medium*, or *major*.
   Cities **produce** zero or more commodities and are where deliveries are made.
 - A subset of major cities are the map's **great cities** used in the win

@@ -17,7 +17,16 @@ export const asGameId = (s: string): GameId => s as GameId;
 /* Board                                                               */
 /* ------------------------------------------------------------------ */
 
-export type Terrain = 'plain' | 'forest' | 'hill' | 'mountain' | 'alpine' | 'water';
+export type Terrain =
+  | 'plain'
+  | 'forest'
+  | 'hill'
+  | 'mountain'
+  | 'alpine'
+  | 'hot-desert'
+  | 'cold-desert'
+  | 'tundra'
+  | 'water';
 export type CitySize = 'small' | 'medium' | 'major';
 
 /** Integer grid coordinate of a milepost. */

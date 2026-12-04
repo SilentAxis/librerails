@@ -84,6 +84,10 @@ with tests.
 - ✅ Trace over a picture in the editor: pin two places on it to where they
   are on the board and it is moved, turned and sized to match; the picture
   stays in the browser.
+- ✅ More terrain: hot desert, cold desert and tundra. Real-region maps get
+  them from our own table of the world's deserts and the Arctic tree line;
+  the editor can paint them anywhere. Classic rules price deserts like clear
+  ground and tundra like a mountain.
 - ✅ Save maps on the server and play them: no accounts, a key kept in the
   maker's browser lets them change or delete a map; saved maps show in the
   lobby as made by players, and open in the editor (other people's as a copy).

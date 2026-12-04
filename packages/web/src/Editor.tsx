@@ -266,6 +266,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
   const [cities, setCities] = useState({ major: 6, medium: 12, small: 30 });
   const [useElevation, setUseElevation] = useState(true);
   const [stateBorders, setStateBorders] = useState(true);
+  const [climate, setClimate] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blank, setBlank] = useState({ cols: 50, rows: 34 });
@@ -311,6 +312,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
         spacingKm: spacing,
         elevation,
         stateBorders,
+        climate,
         ...(autoCities ? {} : { cities }),
       });
       if (result.warnings.length + warnings.length > 0) {
@@ -429,6 +431,10 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
           <label className="check">
             <input type="checkbox" checked={stateBorders} onChange={(e) => setStateBorders(e.target.checked)} />
             Draw state and province borders
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={climate} onChange={(e) => setClimate(e.target.checked)} />
+            Deserts and tundra where the climate has them
           </label>
           {error && (
             <p className="notice" role="alert">
@@ -551,6 +557,9 @@ const TERRAINS: readonly { t: Terrain; label: string; color: string }[] = [
   { t: 'hill', label: 'Hill', color: '#7a6a3a' },
   { t: 'mountain', label: 'Mountain', color: '#6b6b78' },
   { t: 'alpine', label: 'Alpine', color: '#9aa0ab' },
+  { t: 'hot-desert', label: 'Hot desert', color: '#c9a557' },
+  { t: 'cold-desert', label: 'Cold desert', color: '#9e9478' },
+  { t: 'tundra', label: 'Tundra', color: '#8fb0ab' },
   { t: 'water', label: 'Water', color: '#1f4f75' },
 ];
 

@@ -5,3 +5,4 @@ export * from './geodata.js';
 export * from './projection.js';
 export * from './elevation.js';
 export * from './generate.js';
+export * from './climate.js';
