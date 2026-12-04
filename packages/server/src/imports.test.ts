@@ -38,6 +38,7 @@ describe('map catalog', () => {
     expect(cat.list()).toContainEqual({ id: 'imported-a', name: 'Map imported-a', imported: true });
     expect(cat.load('imported-a').layout).toBe('flat');
     expect(cat.load('demo-loop').id).toBe('demo-loop');
+    expect(cat.file('imported-a')).toBe('private'); // never handed out
     expect(errors).toEqual([]);
   });
 

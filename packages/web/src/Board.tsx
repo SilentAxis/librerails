@@ -53,6 +53,19 @@ export interface BoardProps {
   readonly selected?: Coord | null;
   /** In `edit` mode: a drag from a milepost paints across mileposts instead of panning. */
   readonly dragEdits?: boolean;
+  /** A picture laid over the terrain, to trace a map from (map editor). */
+  readonly underlay?: BoardUnderlay | null;
+  /** Points to mark with a cross, in world units (pins while lining up a picture). */
+  readonly marks?: readonly Point[];
+  /** When set, a tap anywhere reports its world point here instead of picking a milepost. */
+  readonly onWorldTap?: ((w: Point) => void) | null;
+}
+
+export interface BoardUnderlay {
+  readonly image: CanvasImageSource;
+  /** Picture pixels → world units, as a canvas transform. */
+  readonly m: readonly [number, number, number, number, number, number];
+  readonly opacity: number;
 }
 
 export interface BoardFocus {
@@ -216,7 +229,20 @@ export function Board(props: BoardProps) {
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, props.highlight, props.selected, mode]);
+  }, [
+    cam,
+    size,
+    hover,
+    game,
+    props.plan,
+    props.trackPreview,
+    props.movePreview,
+    props.highlight,
+    props.selected,
+    props.underlay,
+    props.marks,
+    mode,
+  ]);
 
   /* ---- input ---- */
   const hitRadius = (pointerType: string, c: Camera): number => {
@@ -350,6 +376,11 @@ export function Board(props: BoardProps) {
     setCursor(spaceDown.current ? 'grab' : '');
     if (!g || g.moved || e.type === 'pointercancel') return;
     // A tap.
+    const onWorldTap = propsRef.current.onWorldTap;
+    if (onWorldTap) {
+      if (camRef.current) onWorldTap(screenToWorld(camRef.current, localPoint(e)));
+      return;
+    }
     if (g.pressed && propsRef.current.mode !== 'view') {
       const plan = propsRef.current.plan;
       propsRef.current.onPlanPoint(g.pressed.coord, plan.length === 0 ? 'start' : 'extend');
@@ -522,6 +553,16 @@ function draw(
     hexPath(ctx, c, HEX_SIZE * 0.97, layout === 'flat');
     ctx.fillStyle = TERRAIN_FILL[m.terrain] ?? '#333';
     ctx.fill();
+  }
+
+  // A picture to trace, over the terrain and under everything else.
+  if (p.underlay) {
+    ctx.save();
+    ctx.globalAlpha = p.underlay.opacity;
+    ctx.transform(...p.underlay.m);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(p.underlay.image, 0, 0);
+    ctx.restore();
   }
 
   // Coastlines, lakes, rivers and borders: lines in screen pixels, so they
@@ -706,6 +747,20 @@ function draw(
     ctx.stroke();
   }
 
+  for (const [i, w] of (p.marks ?? []).entries()) {
+    const r = px(11);
+    ctx.beginPath();
+    ctx.moveTo(w.x - r, w.y);
+    ctx.lineTo(w.x + r, w.y);
+    ctx.moveTo(w.x, w.y - r);
+    ctx.lineTo(w.x, w.y + r);
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = px(5);
+    ctx.stroke();
+    ctx.strokeStyle = i % 2 === 0 ? '#ff5d8f' : '#4dffb8';
+    ctx.lineWidth = px(2);
+    ctx.stroke();
+  }
 }
 
 const SOURCE_COLOR = '255, 176, 32';

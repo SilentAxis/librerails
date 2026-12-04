@@ -14,6 +14,8 @@ interface MapInfo {
   readonly id: string;
   readonly name: string;
   readonly imported?: boolean;
+  readonly custom?: boolean;
+  readonly author?: string;
 }
 
 function useMaps(): MapInfo[] {
@@ -42,9 +44,12 @@ function useSavedName(): [string, (n: string) => void] {
 export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () => void }) {
   const maps = useMaps();
   const [name, setName] = useSavedName();
-  const [mapId, setMapId] = useState('');
+  // A link (or the editor's "Play it") can name the map: /?map=<id>.
+  const [mapId, setMapId] = useState(() => new URLSearchParams(location.search).get('map') ?? '');
   const [code, setCode] = useState('');
-  const chosenMap = mapId || maps[0]?.id || '';
+  const chosenMap = (maps.some((m) => m.id === mapId) && mapId) || maps[0]?.id || '';
+  const ownMaps = maps.filter((m) => !m.custom);
+  const playerMaps = maps.filter((m) => m.custom);
   const [rulesetId, setRulesetId] = useState(RULESETS[0]!.id!);
   const validName = name.trim().length > 0;
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
@@ -79,12 +84,22 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
           <label className="field">
             <span>Map</span>
             <select value={chosenMap} onChange={(e) => setMapId(e.target.value)}>
-              {maps.map((m) => (
+              {ownMaps.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                   {m.imported ? ' (imported, your file)' : ''}
                 </option>
               ))}
+              {playerMaps.length > 0 && (
+                <optgroup label="Made by players">
+                  {playerMaps.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                      {m.author ? ` by ${m.author}` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
           <label className="field">

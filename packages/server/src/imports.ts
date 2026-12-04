@@ -11,7 +11,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Board } from '@librerails/core';
-import { IMPORTED_LICENSE, listBuiltinMaps, loadBuiltinBoard, parseLrMap } from '@librerails/mapfmt';
+import { BUILTIN_MAPS, IMPORTED_LICENSE, listBuiltinMaps, loadBuiltinBoard, parseLrMap, type LrMapFile } from '@librerails/mapfmt';
+import type { UserMapStore } from './usermaps.js';
 
 /** `<repo>/imports`, from both `src/` (dev) and `dist/` (built); `IMPORTS_DIR` overrides. */
 export function defaultImportsDir(): string {
@@ -23,11 +24,20 @@ export interface MapInfo {
   readonly name: string;
   /** True for maps converted from the operator's own files. */
   readonly imported: boolean;
+  /** True for maps players made in the editor and saved here. */
+  readonly custom?: boolean;
+  /** Who saved a custom map. */
+  readonly author?: string;
 }
 
 export interface MapCatalog {
   list(): MapInfo[];
   load(id: string): Board;
+  /**
+   * The map file, for the editor to open: built-in and saved maps only.
+   * `private` for imported maps, which are never handed out.
+   */
+  file(id: string): LrMapFile | 'private' | undefined;
 }
 
 /**
@@ -37,6 +47,7 @@ export interface MapCatalog {
 export function createMapCatalog(
   importsDir: string | null,
   log: (msg: string, err?: unknown) => void = () => {},
+  userMaps?: UserMapStore,
 ): MapCatalog {
   const imported = new Map<string, Board>();
   if (importsDir) {
@@ -65,10 +76,15 @@ export function createMapCatalog(
       return [
         ...listBuiltinMaps().map((m) => ({ ...m, imported: false })),
         ...[...imported.values()].map((b) => ({ id: b.id, name: b.name, imported: true })),
+        ...(userMaps?.list() ?? []).map((m) => ({ id: m.id, name: m.name, imported: false, custom: true, author: m.author })),
       ];
     },
     load(id) {
-      return imported.get(id) ?? loadBuiltinBoard(id);
+      return imported.get(id) ?? userMaps?.load(id) ?? loadBuiltinBoard(id);
+    },
+    file(id) {
+      if (imported.has(id)) return 'private';
+      return userMaps?.file(id) ?? BUILTIN_MAPS[id];
     },
   };
 }

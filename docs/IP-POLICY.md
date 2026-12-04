@@ -54,6 +54,17 @@ forbid copying their map data. The choice of cities, goods and contracts on a
 map made with it is the map maker's own, and the regional goods table it
 suggests from is our own writing.
 
+The editor can also lay **a picture** under the board to trace over. The
+picture stays in the maker's browser: it is never uploaded, saved with the map
+or shared. Tracing is for pictures the maker may use, and the board drawn over
+one should be the maker's own reading of it, not a line-for-line copy of
+someone else's map.
+
+Maps saved on a server from the editor can be seen and played by everyone on
+that server, and are marked **CC-BY-SA-4.0** unless the maker says otherwise.
+Maps made with the importer can never be saved this way: the server refuses
+them.
+
 ## The map importer (interoperability)
 
 LibreRails includes a map importer so that a user who **already legally owns**

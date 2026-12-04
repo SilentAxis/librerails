@@ -526,3 +526,20 @@ dialog.menu p { margin: 0; }
 }
 button.chip { color: var(--text); font-weight: 500; min-height: 0; }
 @media (pointer: coarse) { button.chip { min-height: 36px; } }
+
+/* Lining up a picture to trace: what to tap next. */
+.ed-pinbar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(11, 14, 19, 0.88);
+  border: 1px solid #ff5d8f;
+  color: var(--text);
+}
+.ed-pinbar span { flex: 1; }
