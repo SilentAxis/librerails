@@ -8,7 +8,7 @@
  * its own room bookkeeping, and never trusts client-computed state.
  */
 
-import type { Action, BotLevel, GameState } from '@librerails/core';
+import type { Action, BotLevel, Coord, GameState } from '@librerails/core';
 import { BOT_LEVELS } from '@librerails/core';
 
 export const PROTOCOL_VERSION = 1;
@@ -49,7 +49,33 @@ export type ClientMessage =
   | { readonly type: 'Undo'; readonly roomId: string; readonly seat: string }
   /** A game action. `action.player` must be a seat this connection holds. */
   | { readonly type: 'Intent'; readonly roomId: string; readonly action: Action }
-  | { readonly type: 'Chat'; readonly roomId: string; readonly seat: string; readonly text: string };
+  | { readonly type: 'Chat'; readonly roomId: string; readonly seat: string; readonly text: string }
+  /**
+   * Watch a room without a seat: a shared screen (a TV) that shows the board
+   * to everyone. A watcher gets every room and game update, and can do
+   * nothing else in the room. One connection watches one room at a time.
+   */
+  | { readonly type: 'WatchRoom'; readonly roomId: string }
+  /** Stop watching. */
+  | { readonly type: 'Unwatch' }
+  /**
+   * What a player is planning right now (the route being drawn, the contract
+   * offer being pointed at), for the shared screen to show. Sent only while
+   * someone watches; forwarded to watchers only, never stored.
+   */
+  | {
+      readonly type: 'Pointer';
+      readonly roomId: string;
+      readonly seat: string;
+      readonly plan: readonly Coord[];
+      readonly spot?: PointerSpot;
+    };
+
+/** A contract offer a player is pointing at. */
+export interface PointerSpot {
+  readonly commodity: string;
+  readonly city: string;
+}
 
 /* ------------------------------------------------------------------ */
 /* Server → client                                                     */
@@ -80,6 +106,8 @@ export interface RoomView {
   readonly host: string | null;
   readonly seats: readonly SeatView[];
   readonly maxSeats: number;
+  /** Shared screens watching the room right now (0 when not known). */
+  readonly watchers: number;
 }
 
 export type ServerMessage =
@@ -96,6 +124,16 @@ export type ServerMessage =
       readonly canUndo: boolean;
     }
   | { readonly type: 'Chat'; readonly roomId: string; readonly from: string; readonly text: string }
+  /** Sent to the connection that started watching a room. */
+  | { readonly type: 'Watching'; readonly roomId: string }
+  /** A player's plan, forwarded to watchers (see the client `Pointer`). */
+  | {
+      readonly type: 'Pointer';
+      readonly roomId: string;
+      readonly seat: string;
+      readonly plan: readonly Coord[];
+      readonly spot?: PointerSpot;
+    }
   | { readonly type: 'Error'; readonly error: string };
 
 /* ------------------------------------------------------------------ */
@@ -107,6 +145,8 @@ export const LIMITS = {
   chatLength: 500,
   tokenLength: 128,
   idLength: 64,
+  /** Most mileposts in a forwarded plan. */
+  pointerPlan: 256,
 } as const;
 
 type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
@@ -223,6 +263,34 @@ export function parseClientMessage(raw: string): Parsed {
       if (!str(v.seat, LIMITS.idLength)) return bad('seat');
       if (!str(v.text, LIMITS.chatLength)) return bad('text');
       return { ok: true, msg: { type: 'Chat', roomId: v.roomId as string, seat: v.seat, text: v.text } };
+
+    case 'WatchRoom':
+      if (!roomOk) return bad('roomId');
+      return { ok: true, msg: { type: 'WatchRoom', roomId: v.roomId as string } };
+
+    case 'Unwatch':
+      return { ok: true, msg: { type: 'Unwatch' } };
+
+    case 'Pointer': {
+      if (!roomOk) return bad('roomId');
+      if (!str(v.seat, LIMITS.idLength)) return bad('seat');
+      if (!Array.isArray(v.plan) || v.plan.length > LIMITS.pointerPlan) return bad('plan');
+      const plan: Coord[] = [];
+      for (const c of v.plan as unknown[]) {
+        if (!isObj(c) || !Number.isSafeInteger(c.q) || !Number.isSafeInteger(c.r)) return bad('plan');
+        plan.push({ q: c.q as number, r: c.r as number });
+      }
+      let spot: PointerSpot | undefined;
+      if (v.spot !== undefined && v.spot !== null) {
+        if (!isObj(v.spot) || !str(v.spot.commodity, LIMITS.idLength) || !str(v.spot.city, LIMITS.idLength))
+          return bad('spot');
+        spot = { commodity: v.spot.commodity, city: v.spot.city };
+      }
+      return {
+        ok: true,
+        msg: { type: 'Pointer', roomId: v.roomId as string, seat: v.seat, plan, ...(spot ? { spot } : {}) },
+      };
+    }
 
     default:
       return { ok: false, error: `unknown message type: ${String(v.type)}` };

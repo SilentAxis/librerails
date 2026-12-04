@@ -5,12 +5,18 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Game, GameMenu } from './Game';
 import { Home, RoomLobby } from './Lobby';
 import { useGameConnection } from './net';
+import { TV_PATH, TvScreen } from './Tv';
 
 // The editor and its geography code load only when it is opened.
 const EDITOR_PATH = '/editor';
 const MapEditor = lazy(() => import('./Editor').then((m) => ({ default: m.MapEditor })));
 
 export function App() {
+  // /tv is the shared screen: it watches a room and never takes a seat.
+  return location.pathname === TV_PATH ? <TvScreen /> : <PlayApp />;
+}
+
+function PlayApp() {
   const conn = useGameConnection();
   // The map editor lives at /editor, so a reload or a bookmark opens it again.
   // (The # part of the address is the room code of an invite link.)
@@ -44,6 +50,11 @@ export function App() {
       <header>
         <h1>LibreRails</h1>
         {conn.roomId && <span className="tag">Room {conn.roomId}</span>}
+        {!!conn.room?.watchers && (
+          <span className="tag tv-tag" title="A shared screen shows this game">
+            on TV
+          </span>
+        )}
         {!conn.roomId && editing && <span className="tag">Map editor</span>}
         <span className="conn" title={statusLabel}>
           <span className={`dot ${conn.status === 'connected' ? 'connected' : conn.status === 'connecting' ? 'connecting' : 'disconnected'}`} />

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { useEffect, useState, type FormEvent } from 'react';
-import type { GameConnection } from './net';
+import { tvUrl, type GameConnection } from './net';
 import { BOT_LEVELS, RULESETS, rulesetById } from '@librerails/core';
 import type { BotLevel } from '@librerails/core';
 
@@ -11,7 +11,7 @@ export const LEVEL_NAME: Record<BotLevel, string> = { easy: 'Easy', normal: 'Nor
 const NAME_KEY = 'librerails:name';
 const DISASTERS_KEY = 'librerails:disasters';
 
-interface MapInfo {
+export interface MapInfo {
   readonly id: string;
   readonly name: string;
   readonly imported?: boolean;
@@ -19,7 +19,7 @@ interface MapInfo {
   readonly author?: string;
 }
 
-function useMaps(): MapInfo[] {
+export function useMaps(): MapInfo[] {
   const [maps, setMaps] = useState<MapInfo[]>([]);
   useEffect(() => {
     void fetch('/api/maps')
@@ -303,6 +303,16 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
         <p className="hint">
           Friends can join from their own phone or computer with the invite link. Players added on this device take
           turns here (hot-seat). Computer players take their turns on the server.
+        </p>
+        <p className="hint">
+          {room.watchers > 0 ? (
+            <>A TV is showing this room: everyone sees the board there.</>
+          ) : (
+            <>
+              Play on a big screen: open <b>{tvUrl(room.id)}</b> on a computer or tablet connected to the TV (AirPlay
+              works), and play from your phones.
+            </>
+          )}
         </p>
 
         <div className="actions">

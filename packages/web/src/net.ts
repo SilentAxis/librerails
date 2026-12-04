@@ -8,9 +8,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Action, BotLevel, GameState } from '@librerails/core';
+import type { Action, BotLevel, Coord, GameState } from '@librerails/core';
 // Type-only: erased at build time, so no server code reaches the browser.
-import type { RoomView, ServerMessage } from '../../server/src/protocol';
+import type { PointerSpot, RoomView, ServerMessage } from '../../server/src/protocol';
+
+export type { PointerSpot };
 
 export type ConnStatus = 'connecting' | 'connected' | 'reconnecting';
 
@@ -19,7 +21,24 @@ export interface ChatLine {
   readonly text: string;
 }
 
+/** What a player is planning, as a shared screen hears it. */
+export interface RemotePointer {
+  readonly seat: string;
+  readonly plan: readonly Coord[];
+  readonly spot: PointerSpot | null;
+}
+
+export interface ConnectionOptions {
+  /**
+   * A shared screen (a TV): watch rooms without taking a seat. Rooms this page
+   * creates are watched, not joined, and seat tokens are never used.
+   */
+  readonly watch?: boolean;
+}
+
 export interface GameConnection {
+  /** This page is a shared screen (see ConnectionOptions.watch). */
+  readonly watching: boolean;
   readonly status: ConnStatus;
   readonly roomId: string | null;
   readonly room: RoomView | null;
@@ -30,8 +49,15 @@ export interface GameConnection {
   readonly seats: readonly string[];
   readonly error: string | null;
   readonly chat: readonly ChatLine[];
+  /** Shared screens only: what a player is planning right now. */
+  readonly pointer: RemotePointer | null;
+  /** On a shared screen `firstName` is ignored: nobody sits down. */
   createRoom(mapId: string, firstName: string, rulesetId?: string, disasters?: boolean): void;
   joinRoom(roomId: string, name: string): void;
+  /** Shared screens: show a room (by its code). */
+  watchRoom(roomId: string): void;
+  /** Tell the shared screens what `seat` is planning. */
+  point(seat: string, plan: readonly Coord[], spot: PointerSpot | null): void;
   leaveSeat(seat: string): void;
   /** Host, in the lobby. */
   addBot(level?: BotLevel): void;
@@ -86,7 +112,14 @@ function setUrlRoom(roomId: string | null): void {
   history.replaceState(null, '', roomId ? `#${roomId}` : location.pathname);
 }
 
-export function useGameConnection(): GameConnection {
+/** The invite link for a room: opens the game (not the TV screen) with the room code. */
+export const inviteUrl = (roomId: string): string => `${location.origin}/#${roomId}`;
+
+/** The address of the shared-screen view of a room. */
+export const tvUrl = (roomId?: string | null): string => `${location.origin}/tv${roomId ? `#${roomId}` : ''}`;
+
+export function useGameConnection(opts: ConnectionOptions = {}): GameConnection {
+  const watchMode = !!opts.watch;
   const [status, setStatus] = useState<ConnStatus>('connecting');
   const [roomId, setRoomId] = useState<string | null>(roomFromUrl);
   const [room, setRoom] = useState<RoomView | null>(null);
@@ -95,6 +128,7 @@ export function useGameConnection(): GameConnection {
   const [seats, setSeats] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatLine[]>([]);
+  const [pointer, setPointer] = useState<RemotePointer | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const roomRef = useRef<string | null>(roomId);
@@ -117,6 +151,7 @@ export function useGameConnection(): GameConnection {
     setGame(null);
     setSeats([]);
     setChat([]);
+    setPointer(null);
   }, []);
 
   useEffect(() => {
@@ -127,6 +162,11 @@ export function useGameConnection(): GameConnection {
     /** Reclaim our seats in a room, or show its lobby if we hold none. */
     const rejoin = (id: string): void => {
       const ws = wsRef.current;
+      if (watchMode) {
+        // A shared screen holds no seats: just watch again.
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'WatchRoom', roomId: id }));
+        return;
+      }
       const tokens = Object.values(loadTokens(id));
       setSeats([]);
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -179,6 +219,7 @@ export function useGameConnection(): GameConnection {
             break;
           case 'RoomCreated':
             enterRoom(msg.roomId);
+            if (watchMode) ws.send(JSON.stringify({ type: 'WatchRoom', roomId: msg.roomId }));
             for (const name of pendingNames.current.splice(0)) {
               ws.send(JSON.stringify({ type: 'JoinRoom', roomId: msg.roomId, name }));
             }
@@ -198,12 +239,15 @@ export function useGameConnection(): GameConnection {
               setError(null);
             }
             break;
+          case 'Pointer':
+            if (msg.roomId === roomRef.current) setPointer({ seat: msg.seat, plan: msg.plan, spot: msg.spot ?? null });
+            break;
           case 'Chat':
             if (msg.roomId === roomRef.current) setChat((c) => [...c.slice(-99), { from: msg.from, text: msg.text }]);
             break;
           case 'Error':
             if (msg.error === 'no such room' && roomRef.current) {
-              dropTokens(roomRef.current);
+              if (!watchMode) dropTokens(roomRef.current);
               setError(`Room ${roomRef.current} no longer exists.`);
               enterRoom(null);
               break;
@@ -244,10 +288,12 @@ export function useGameConnection(): GameConnection {
       window.removeEventListener('hashchange', onHash);
       wsRef.current?.close();
     };
-  }, [enterRoom]);
+  }, [enterRoom, watchMode]);
 
   return useMemo<GameConnection>(
     () => ({
+      watching: watchMode,
+      pointer,
       status,
       roomId,
       room,
@@ -257,7 +303,7 @@ export function useGameConnection(): GameConnection {
       error,
       chat,
       createRoom(mapId, firstName, rulesetId, disasters) {
-        pendingNames.current = [firstName];
+        pendingNames.current = watchMode ? [] : [firstName];
         send({
           type: 'CreateRoom',
           mapId,
@@ -276,6 +322,16 @@ export function useGameConnection(): GameConnection {
           return;
         }
         send({ type: 'JoinRoom', roomId: id, name });
+      },
+      watchRoom(id) {
+        if (id !== roomRef.current) enterRoom(id);
+        send({ type: 'WatchRoom', roomId: id });
+      },
+      point(seat, plan, spot) {
+        // Live only: a stale plan is not worth queueing while offline.
+        const ws = wsRef.current;
+        if (!roomRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({ type: 'Pointer', roomId: roomRef.current, seat, plan, ...(spot ? { spot } : {}) }));
       },
       leaveSeat(seat) {
         if (roomRef.current) {
@@ -310,12 +366,13 @@ export function useGameConnection(): GameConnection {
         if (roomRef.current) send({ type: 'Chat', roomId: roomRef.current, seat, text });
       },
       leaveRoom() {
+        if (watchMode && roomRef.current) send({ type: 'Unwatch' });
         enterRoom(null);
       },
       clearError() {
         setError(null);
       },
     }),
-    [status, roomId, room, game, canUndo, seats, error, chat, send, enterRoom],
+    [watchMode, pointer, status, roomId, room, game, canUndo, seats, error, chat, send, enterRoom],
   );
 }

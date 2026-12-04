@@ -73,10 +73,18 @@ for *what the game is*; everything else is transport and presentation.
   The types live in `packages/server/src/protocol.ts`.
 - Client → server: `CreateRoom`, `JoinRoom` (new seat by `name`, or reclaim a
   seat by `token`), `LeaveSeat` (lobby only), `StartGame` (host only),
-  `Intent` (an engine `Action`), `Chat`.
+  `Intent` (an engine `Action`), `Chat`, `WatchRoom` / `Unwatch` (a shared
+  screen), `Pointer` (what the player on turn is planning, for shared screens).
+- Shared screens (`/tv`): a connection that sends `WatchRoom` gets every
+  `RoomState` and `StateSync` of that room without holding a seat, and can do
+  nothing else there; `RoomView.watchers` counts them. A player's client sends
+  `Pointer` (their planned route, at most 256 mileposts, and the contract offer
+  they point at) while a screen watches; the server forwards it to the room's
+  watchers only and keeps nothing.
 - Server → client: `Hello`, `RoomCreated`, `Joined` (seat id + secret token,
   sent only to that connection), `RoomState` (public room view, never tokens),
-  `StateSync` (full engine state), `Chat`, `Error`.
+  `StateSync` (full engine state), `Chat`, `Watching` (to a new watcher),
+  `Pointer` (to watchers), `Error`.
 - The server rejects illegal intents and never trusts client-computed state. A
   connection may only send intents for seats it holds; one connection may hold
   several seats (hot-seat).
