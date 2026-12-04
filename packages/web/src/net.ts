@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Action, GameState } from '@librerails/core';
+import type { Action, BotLevel, GameState } from '@librerails/core';
 // Type-only: erased at build time, so no server code reaches the browser.
 import type { RoomView, ServerMessage } from '../../server/src/protocol';
 
@@ -34,7 +34,7 @@ export interface GameConnection {
   joinRoom(roomId: string, name: string): void;
   leaveSeat(seat: string): void;
   /** Host, in the lobby. */
-  addBot(): void;
+  addBot(level?: BotLevel): void;
   removeBot(seat: string): void;
   startGame(): void;
   /** Give this device's seats to the computer and leave the game for good. */
@@ -279,8 +279,8 @@ export function useGameConnection(): GameConnection {
         }
         setSeats((s) => s.filter((x) => x !== seat));
       },
-      addBot() {
-        if (roomRef.current) send({ type: 'AddBot', roomId: roomRef.current });
+      addBot(level) {
+        if (roomRef.current) send({ type: 'AddBot', roomId: roomRef.current, ...(level ? { level } : {}) });
       },
       removeBot(seat) {
         if (roomRef.current) send({ type: 'RemoveBot', roomId: roomRef.current, seat });

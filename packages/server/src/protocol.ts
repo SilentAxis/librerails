@@ -8,7 +8,8 @@
  * its own room bookkeeping, and never trusts client-computed state.
  */
 
-import type { Action, GameState } from '@librerails/core';
+import type { Action, BotLevel, GameState } from '@librerails/core';
+import { BOT_LEVELS } from '@librerails/core';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -34,7 +35,7 @@ export type ClientMessage =
   /** Give up a seat. Only allowed while the room is still in the lobby. */
   | { readonly type: 'LeaveSeat'; readonly roomId: string; readonly seat: string }
   /** Host only, in the lobby: add a computer player. */
-  | { readonly type: 'AddBot'; readonly roomId: string }
+  | { readonly type: 'AddBot'; readonly roomId: string; readonly level?: BotLevel }
   /** Host only, in the lobby: remove a computer player. */
   | { readonly type: 'RemoveBot'; readonly roomId: string; readonly seat: string }
   /**
@@ -63,6 +64,8 @@ export interface SeatView {
   readonly connected: boolean;
   /** Played by the computer. */
   readonly bot: boolean;
+  /** How well the computer plays (computer seats only). */
+  readonly botLevel?: BotLevel;
 }
 
 /** Public view of a room. Never contains seat tokens. */
@@ -166,7 +169,11 @@ export function parseClientMessage(raw: string): Parsed {
 
     case 'AddBot':
       if (!roomOk) return bad('roomId');
-      return { ok: true, msg: { type: 'AddBot', roomId: v.roomId as string } };
+      if (v.level !== undefined && !BOT_LEVELS.includes(v.level as BotLevel)) return bad('level');
+      return {
+        ok: true,
+        msg: { type: 'AddBot', roomId: v.roomId as string, ...(v.level !== undefined ? { level: v.level as BotLevel } : {}) },
+      };
 
     case 'RemoveBot':
       if (!roomOk) return bad('roomId');

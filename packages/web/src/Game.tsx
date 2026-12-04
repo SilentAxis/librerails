@@ -583,7 +583,9 @@ function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; 
           <div className="name">
             <span className="swatch" style={{ background: p.color }} />
             <span className="grow">{p.name}</span>
-            {bots.has(p.id) && <span className="badge bot">computer</span>}
+            {bots.has(p.id) && (
+              <span className="badge bot">computer · {conn.room?.seats.find((x) => x.id === p.id)?.botLevel ?? 'normal'}</span>
+            )}
             {conn.seats.includes(p.id) && <span className="badge mine">you</span>}
             {!bots.has(p.id) && <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />}
           </div>

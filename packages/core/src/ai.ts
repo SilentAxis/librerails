@@ -17,6 +17,8 @@
  *  - drive there, load, deliver;
  *  - with spare cash, upgrade the train and reach for great cities, which the
  *    win condition needs.
+ *
+ * Levels (see BOT_LEVELS) change how well it plays, not what it may do.
  */
 
 import type { Action } from './actions.js';
@@ -25,6 +27,35 @@ import { bridgeCost } from './crossings.js';
 import { buildCostInto, trainUpgradeCost } from './ruleset.js';
 import { cityEntryError, greatCitiesConnected, greatCitiesNeeded, reduce, wealthGoal } from './reduce.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
+
+/* ------------------------------------------------------------------ */
+/* Levels                                                              */
+/* ------------------------------------------------------------------ */
+
+export type BotLevel = 'easy' | 'normal' | 'hard';
+
+export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal', 'hard'];
+
+interface Skill {
+  /** Share of the build budget it spends each turn. */
+  readonly buildShare: number;
+  /** Buys faster or bigger trains. */
+  readonly upgrades: boolean;
+  /** Cash kept back before spending on extras. */
+  readonly reserve: number;
+  /** Weighs what a route's track costs when choosing a delivery. */
+  readonly countsCost: boolean;
+  /** Picks up goods other cards want while passing through a city. */
+  readonly extraLoads: boolean;
+  /** With a route finished, starts the track for the next delivery. */
+  readonly plansAhead: boolean;
+}
+
+const SKILLS: Readonly<Record<BotLevel, Skill>> = {
+  easy: { buildShare: 0.5, upgrades: false, reserve: 40, countsCost: false, extraLoads: false, plansAhead: false },
+  normal: { buildShare: 1, upgrades: true, reserve: 40, countsCost: true, extraLoads: false, plansAhead: false },
+  hard: { buildShare: 1, upgrades: true, reserve: 20, countsCost: true, extraLoads: true, plansAhead: true },
+};
 
 /* ------------------------------------------------------------------ */
 /* Board lookups (cached per board)                                    */
@@ -126,11 +157,41 @@ interface View {
   readonly owner: ReadonlyMap<string, PlayerId>;
   /** Mileposts on my network. */
   readonly network: ReadonlySet<string>;
+  /**
+   * Mileposts the train can reach on my own track (just its milepost when it
+   * stands off my track); null before the train is placed. My track may be in
+   * several pieces, and only this one is any use to the train.
+   */
+  readonly trainPiece: ReadonlySet<string> | null;
   /** Memoised build-cost trees by source key. */
   readonly trees: Map<string, Tree>;
+  readonly skill: Skill;
 }
 
-function makeView(state: GameState, me: Player): View {
+/** Mileposts joined to `start` by my own track. */
+function pieceOf(state: GameState, me: PlayerId, start: string): Set<string> {
+  const adj = new Map<string, string[]>();
+  for (const t of state.track) {
+    if (t.owner !== me) continue;
+    const a = coordKey(t.a);
+    const b = coordKey(t.b);
+    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
+  }
+  const seen = new Set([start]);
+  const stack = [start];
+  while (stack.length > 0) {
+    for (const x of adj.get(stack.pop()!) ?? []) {
+      if (!seen.has(x)) {
+        seen.add(x);
+        stack.push(x);
+      }
+    }
+  }
+  return seen;
+}
+
+function makeView(state: GameState, me: Player, level: BotLevel): View {
   const owner = new Map<string, PlayerId>();
   const network = new Set<string>();
   for (const s of state.track) {
@@ -140,7 +201,8 @@ function makeView(state: GameState, me: Player): View {
       network.add(coordKey(s.b));
     }
   }
-  return { state, me, info: boardInfo(state.board), owner, network, trees: new Map() };
+  const trainPiece = me.train.at ? pieceOf(state, me.id, coordKey(me.train.at)) : null;
+  return { state, me, info: boardInfo(state.board), owner, network, trainPiece, trees: new Map(), skill: SKILLS[level] };
 }
 
 const toCoord = (k: string): Coord => {
@@ -212,12 +274,14 @@ function pathTo(tree: Tree, target: string): string[] | null {
 }
 
 /**
- * Cheapest track out of my network. Where the rules let new track start at
- * any major city, those count as starting points too (unless `ownOnly`).
+ * Cheapest track out of my network. Once the train is on the board, only the
+ * piece it can reach counts: track elsewhere is no use until joined to it.
+ * Before that, where the rules let new track start at any major city, those
+ * count as starting points too (unless `ownOnly`).
  */
 function networkTree(v: View, ownOnly = false): Tree | null {
-  const starts = new Set(v.network);
-  if (!ownOnly && v.state.ruleset.buildFrom === 'major-city') {
+  const starts = new Set(v.trainPiece ?? v.network);
+  if (!ownOnly && !v.trainPiece && v.state.ruleset.buildFrom === 'major-city') {
     for (const m of v.state.board.mileposts) if (m.city?.size === 'major') starts.add(coordKey(m.coord));
   }
   if (starts.size === 0) return null;
@@ -301,7 +365,8 @@ function planRoute(v: View, source: Milepost | null, dest: Milepost): { route: s
   };
 }
 
-function choosePlan(v: View): Plan | null {
+/** The best delivery to work on, leaving out the contract `skipCard`. */
+function choosePlan(v: View, skipCard?: string): Plan | null {
   const { me, state, info } = v;
   const tier = state.ruleset.trainTiers[me.train.tier];
   const speed = Math.max(1, tier?.speed ?? 1);
@@ -311,6 +376,7 @@ function choosePlan(v: View): Plan | null {
   let best: Plan | null = null;
   let bestScore = -Infinity;
   for (const card of me.hand) {
+    if (card.id === skipCard) continue;
     for (const offer of card.offers) {
       const dest = info.cityByName.get(offer.city);
       if (!dest) continue;
@@ -318,13 +384,13 @@ function choosePlan(v: View): Plan | null {
       const sources: (Milepost | null)[] = carried ? [null] : [...(info.sources.get(offer.commodity) ?? [])];
       for (const source of sources) {
         const r = planRoute(v, source, dest);
-        if (!r) continue;
+        if (!r || !buildable(v, r.route)) continue;
         const from = at ?? source?.coord ?? dest.coord;
         const travel = source
           ? hexDistance(from, source.coord) + hexDistance(source.coord, dest.coord)
           : hexDistance(from, dest.coord);
         const turns = Math.ceil(travel / speed) + Math.ceil(r.cost / budget) + (source ? 1 : 0);
-        let score = (offer.payout - r.cost) / (turns + 1);
+        let score = (offer.payout - (v.skill.countsCost ? r.cost : 0)) / (turns + 1);
         // Track the bot cannot pay for may never get built.
         if (r.cost > me.cash) score -= 1000 + r.cost;
         if (score > bestScore) {
@@ -350,6 +416,25 @@ function choosePlan(v: View): Plan | null {
 /* ------------------------------------------------------------------ */
 
 const legal = (state: GameState, action: Action): boolean => reduce(state, action).ok;
+
+/**
+ * Can the next unbuilt segment of `route` be built at all, budget and the
+ * per-turn limits aside? A route through a blocked city would stall forever.
+ */
+function buildable(v: View, route: readonly string[]): boolean {
+  for (let i = 1; i < route.length; i++) {
+    const a = toCoord(route[i - 1]!);
+    const b = toCoord(route[i]!);
+    if (v.owner.get(segmentKey(a, b)) === v.me.id) continue;
+    const fresh: GameState = {
+      ...v.state,
+      players: v.state.players.map((p) => (p.id === v.me.id ? { ...p, cash: Math.max(p.cash, 1000) } : p)),
+      turn: { ...v.state.turn, player: v.state.players.indexOf(v.me), phase: 'build', spentThisTurn: 0, majorBuilds: 0, acted: true },
+    };
+    return legal(fresh, { type: 'BUILD_TRACK', player: v.me.id, a, b });
+  }
+  return true;
+}
 
 /** The next segment of `route` I do not own yet, if building it is legal. */
 function nextSegment(v: View, route: readonly string[]): Action | null {
@@ -384,12 +469,10 @@ function towardGreatCity(v: View): Action | null {
 }
 
 
-/** Cash the bot keeps back before spending on extras. */
-const RESERVE = 40;
-
 function buildPhase(v: View, plan: Plan | null): Action | null {
-  const { state, me } = v;
+  const { state, me, skill } = v;
   const rules = state.ruleset;
+  if (state.turn.spentThisTurn >= rules.buildBudgetPerTurn * skill.buildShare) return null;
   const needGreat = greatCitiesConnected(state, me.id) < greatCitiesNeeded(state);
 
   // Rich enough to win: the great cities are all that is missing.
@@ -405,20 +488,27 @@ function buildPhase(v: View, plan: Plan | null): Action | null {
 
   // Route done (or none): a faster train before anything else.
   const routeDone = !plan || plan.route.every((k, i) => i === 0 || v.owner.get(segmentKey(toCoord(plan.route[i - 1]!), toCoord(k))) === me.id);
-  if (routeDone && state.turn.spentThisTurn === 0) {
+  if (skill.upgrades && routeDone && state.turn.spentThisTurn === 0) {
     const current = rules.trainTiers[me.train.tier];
     for (let t = 0; t < rules.trainTiers.length; t++) {
       const tier = rules.trainTiers[t]!;
       if (t === me.train.tier || !current) continue;
       const better = tier.speed >= current.speed && tier.capacity >= current.capacity && (tier.speed > current.speed || tier.capacity > current.capacity);
-      if (!better || me.cash - trainUpgradeCost(current, tier) < RESERVE) continue;
+      if (!better || me.cash - trainUpgradeCost(current, tier) < skill.reserve) continue;
       const a: Action = { type: 'UPGRADE_TRAIN', player: me.id, tier: t };
       if (legal(state, a)) return a;
     }
   }
 
-  if (routeDone && needGreat && me.cash > RESERVE + 20) {
+  if (routeDone && needGreat && me.cash > skill.reserve + 20) {
     const a = towardGreatCity(v);
+    if (a) return a;
+  }
+
+  // Money left over: lay track for the next delivery already.
+  if (routeDone && plan && skill.plansAhead && me.cash > skill.reserve) {
+    const next = choosePlan(v, plan.cardId);
+    const a = next ? nextSegment(v, next.route) : null;
     if (a) return a;
   }
   return null;
@@ -432,9 +522,12 @@ function movePhase(v: View, plan: Plan | null): Action | null {
   const waypoint = plan.source && !me.train.load.includes(plan.commodity) ? plan.source : plan.dest;
 
   if (!me.train.at) {
-    // Place the train at the network city closest to where it must go.
-    let best: Milepost | null = null;
-    for (const k of [...v.network].sort()) {
+    // Place the train on the piece of track the plan starts from, at the
+    // city there closest to where it must go.
+    const start = plan.route[0];
+    const piece = !start ? v.network : v.network.has(start) ? pieceOf(state, id, start) : new Set<string>();
+    let best: Milepost | null = start && !v.network.has(start) ? (v.info.byKey.get(start) ?? null) : null;
+    for (const k of [...piece].sort()) {
       const m = v.info.byKey.get(k);
       if (!m?.city) continue;
       if (!best || hexDistance(m.coord, waypoint.coord) < hexDistance(best.coord, waypoint.coord)) best = m;
@@ -458,6 +551,13 @@ function movePhase(v: View, plan: Plan | null): Action | null {
   if (!path || path.length < 2) return null;
   const a: Action = { type: 'MOVE_TRAIN', player: id, path: path.slice(0, left + 1) };
   return legal(state, a) ? a : null;
+}
+
+/** Best payout in hand for a commodity (0 if no card wants it). */
+function bestPayout(me: Player, commodity: string): number {
+  let best = 0;
+  for (const c of me.hand) for (const o of c.offers) if (o.commodity === commodity) best = Math.max(best, o.payout);
+  return best;
 }
 
 /** Deliver, drop or load at the city the train stands on, during the move or after it. */
@@ -488,10 +588,27 @@ function cargoAction(v: View, plan: Plan | null): Action | null {
     if (legal(state, action)) return action;
   }
 
-  // Pick up the planned cargo, one unit.
+  // Pick up the planned cargo, one unit, making room if the train is full.
+  const capacity = state.ruleset.trainTiers[me.train.tier]?.capacity ?? 0;
   if (plan?.source && !me.train.load.includes(plan.commodity) && plan.source.city?.name === city.name) {
+    if (me.train.load.length >= capacity) {
+      const worst = [...me.train.load].sort((a, b) => bestPayout(me, a) - bestPayout(me, b))[0];
+      const drop: Action = { type: 'DROP_LOAD', player: me.id, commodity: worst! };
+      if (worst && legal(state, drop)) return drop;
+    }
     const action: Action = { type: 'LOAD', player: me.id, commodity: plan.commodity };
     if (legal(state, action)) return action;
+  }
+
+  // Goods another card wants, while passing: always leave a place for the plan's own cargo.
+  if (v.skill.extraLoads) {
+    const keep = plan && !me.train.load.includes(plan.commodity) ? 1 : 0;
+    for (const commodity of city.produces) {
+      if (me.train.load.length + 1 + keep > capacity) break;
+      if (me.train.load.includes(commodity) || bestPayout(me, commodity) === 0) continue;
+      const action: Action = { type: 'LOAD', player: me.id, commodity };
+      if (legal(state, action)) return action;
+    }
   }
   return null;
 }
@@ -500,12 +617,19 @@ function cargoAction(v: View, plan: Plan | null): Action | null {
  * The next action for the player whose turn it is. Always returns an action
  * the engine accepts, unless the game is over (then it returns null).
  */
-export function chooseBotAction(state: GameState): Action | null {
+export function chooseBotAction(state: GameState, level: BotLevel = 'normal'): Action | null {
   if (state.winner) return null;
   const me = state.players[state.turn.player];
   if (!me) return null;
-  const v = makeView(state, me);
+  const v = makeView(state, me, level);
   const plan = choosePlan(v);
+
+  // Nothing in hand is worth doing (or can be done): trade the hand in, where
+  // the rules allow, rather than sit still turn after turn.
+  if (!plan && state.ruleset.discardHand && !state.turn.acted && me.train.load.length === 0) {
+    const a: Action = { type: 'DISCARD_HAND', player: me.id };
+    if (legal(state, a)) return a;
+  }
 
   let action: Action | null = null;
   switch (state.turn.phase) {

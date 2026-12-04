@@ -8,7 +8,7 @@
  */
 
 import { BOT_TURN_ACTION_LIMIT, chooseBotAction, RULESETS } from '@librerails/core';
-import type { Action, Board, GameState } from '@librerails/core';
+import type { Action, Board, BotLevel, GameState } from '@librerails/core';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, ServerMessage } from './protocol.js';
 import { newRoomId, Room } from './room.js';
@@ -123,7 +123,7 @@ export class Hub {
       case 'LeaveSeat':
         return this.leaveSeat(conn, st, msg.roomId, msg.seat);
       case 'AddBot':
-        return this.addBot(st, msg.roomId);
+        return this.addBot(st, msg.roomId, msg.level);
       case 'RemoveBot':
         return this.removeBot(st, msg.roomId, msg.seat);
       case 'QuitGame':
@@ -222,10 +222,10 @@ export class Hub {
     return room;
   }
 
-  private addBot(st: ConnState, roomId: string): string | void {
+  private addBot(st: ConnState, roomId: string, level?: BotLevel): string | void {
     const room = this.hostRoom(st, roomId);
     if (typeof room === 'string') return room;
-    const added = room.addBot();
+    const added = room.addBot(level);
     if (!added.ok) return added.error;
     this.persist(room);
     this.broadcastRoom(room);
@@ -338,7 +338,7 @@ export class Hub {
 
     let action: Action | null;
     try {
-      action = count >= BOT_TURN_ACTION_LIMIT ? null : chooseBotAction(game);
+      action = count >= BOT_TURN_ACTION_LIMIT ? null : chooseBotAction(game, room.botLevel(seat));
     } catch (err) {
       this.log(`computer player failed in room ${room.id}`, err);
       action = null;

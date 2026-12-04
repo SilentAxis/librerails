@@ -9,6 +9,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { asGameId, createGame, generateDemandDeck, reduce, RULESETS, rulesetById } from '@librerails/core';
+import type { BotLevel } from '@librerails/core';
 import type { Action, Board, GameState } from '@librerails/core';
 import type { RoomStatus, RoomView } from './protocol.js';
 
@@ -25,6 +26,8 @@ export interface Seat {
   readonly tokenHash: string;
   /** Played by the computer: added as a bot, or handed over by a player who quit. */
   readonly bot?: boolean;
+  /** How well the computer plays this seat (default: normal). */
+  readonly botLevel?: BotLevel;
 }
 
 /** Everything needed to restore a room after a restart. */
@@ -147,6 +150,7 @@ export class Room {
         name: s.name,
         color: s.color,
         bot: !!s.bot,
+        ...(s.bot ? { botLevel: s.botLevel ?? 'normal' } : {}),
         // Computer seats are always there.
         connected: !!s.bot || connected.has(s.id),
       })),
@@ -157,6 +161,11 @@ export class Room {
   /** Seats played by people (not the computer). */
   get humanSeats(): readonly Seat[] {
     return this.snap.seats.filter((s) => !s.bot);
+  }
+
+  /** How well the computer plays a seat. */
+  botLevel(seatId: string): BotLevel {
+    return this.snap.seats.find((s) => s.id === seatId)?.botLevel ?? 'normal';
   }
 
   isBot(seatId: string): boolean {
@@ -205,13 +214,13 @@ export class Room {
   }
 
   /** Add a computer player. */
-  addBot(): Result<Seat> {
+  addBot(level: BotLevel = 'normal'): Result<Seat> {
     let n = 1;
     const taken = new Set(this.snap.seats.map((s) => s.name.toLowerCase()));
     while (taken.has(`computer ${n}`)) n++;
     const checked = this.checkSeatFree(`Computer ${n}`);
     if (!checked.ok) return fail(checked.error);
-    return ok(this.pushSeat({ name: checked.value, color: this.pickColor(), tokenHash: '', bot: true }));
+    return ok(this.pushSeat({ name: checked.value, color: this.pickColor(), tokenHash: '', bot: true, botLevel: level }));
   }
 
   /**
