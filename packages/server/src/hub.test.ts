@@ -467,3 +467,21 @@ describe('Hub: undo', () => {
     expect(restored.undo('p1').ok).toBe(false);
   });
 });
+
+describe("a map's own card set", () => {
+  it('deals from the cards the map brings', () => {
+    const base = loadBuiltinBoard('demo-loop');
+    const cards = Array.from({ length: 8 }, (_, i) => ({
+      id: `w${i}`,
+      offers: [{ commodity: 'grain', city: 'Northport', payout: 10 + i }],
+    }));
+    const board = { ...base, demand: { cards } };
+    const room = Room.create('ABCDEF', 'demo-loop', new Date(0), 'house');
+    room.addSeat('Ada');
+    room.addSeat('Bo');
+    const game = room.start(board, 3);
+    if (!game.ok) throw new Error(game.error);
+    const dealt = [...game.value.players.flatMap((p) => p.hand), ...game.value.demandDeck];
+    expect(dealt.map((c) => c.id).sort()).toEqual(cards.map((c) => c.id).sort());
+  });
+});

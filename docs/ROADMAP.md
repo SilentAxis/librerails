@@ -68,6 +68,14 @@ with tests.
 - ✅ Quit game: the computer takes over the quitting player's seats and the
   game goes on; when nobody is left the game ends. "Back to menu" keeps your
   seat, and the room code (or invite link) brings you back to it.
+- ✅ Card sets: a map can bring its own demand cards, generator settings, or
+  both ([format](formats/lrmap.md#card-set-demand)). Generated payouts follow
+  the land distance from the nearest producer.
+- ✅ Regional goods: our own table of what real places produce, to suggest
+  what a city makes on a real-world map.
+- Next: a map editor in the browser: start from a real region (open geographic
+  data, not Google Maps), or trace over a picture; paint terrain, place
+  cities, edit the card set; save on the server.
 - Still to do: several original, CC-BY-SA maps; difficulty levels; letting the
   host hand a seat whose player has gone offline to the computer; spectating;
   match history; accessibility pass; i18n.
@@ -75,4 +83,4 @@ with tests.
 ## Later / ideas
 - Play-by-"async" (take your turn whenever) as a modern replacement for the old
   play-by-email flow.
-- Tournament/ranked rooms, map editor in-browser, replay sharing.
+- Tournament/ranked rooms, replay sharing.

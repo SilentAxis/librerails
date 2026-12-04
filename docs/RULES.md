@@ -98,6 +98,8 @@ first player to connect the map's great cities and reach the wealth goal wins.
 - Each player starts with a fixed amount of cash and an empty network.
 - Each player draws a hand of **demand cards** (default: 3). A demand card lists
   one or more offers of the form *"deliver COMMODITY to CITY for $AMOUNT"*.
+  A map may bring its own cards; otherwise they are generated, and an offer
+  pays more the farther the city lies, over land, from where the good is made.
 - Turn order is fixed; an optional initial-build phase may be used.
 
 ### A turn

@@ -66,10 +66,38 @@ export interface Board {
   readonly mileposts: readonly Milepost[];
   readonly layout?: BoardLayout;
   readonly features?: readonly MapFeature[];
+  /** The map's own contracts; without it a deck is generated with defaults. */
+  readonly demand?: BoardDemand;
+}
+
+/** How a generated deck of demand cards is made. Every field is optional. */
+export interface DemandSettings {
+  /** Cards in the deck (default: two per city, at least 24). */
+  readonly size?: number;
+  /** Offers printed on each card (default 3). */
+  readonly offersPerCard?: number;
+  /** Lowest and highest payout of an offer (default 10 and 48). */
+  readonly minPayout?: number;
+  readonly maxPayout?: number;
+  /**
+   * Payout per milepost of the shortest land route from the nearest place
+   * that produces the good. Without it the rate is set so that a long haul on
+   * this map pays about `maxPayout`.
+   */
+  readonly perMilepost?: number;
+}
+
+/**
+ * A map's card set: cards written by hand, settings for generated cards, or
+ * both (the written cards, topped up with generated ones to `generate.size`).
+ */
+export interface BoardDemand {
+  readonly cards?: readonly DemandCard[];
+  readonly generate?: DemandSettings;
 }
 
 /* ------------------------------------------------------------------ */
-/* Track                                                               */
+/* Track                                                             */
 /* ------------------------------------------------------------------ */
 
 export interface TrackSegment {
