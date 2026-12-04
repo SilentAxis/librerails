@@ -160,6 +160,23 @@ export function generateDemandDeck(board: Board, opts: DemandDeckOptions = {}): 
 }
 
 /**
+ * What a generated offer would pay, before its ±10% spread, for sending a
+ * good to a city: for suggesting payouts on cards written by hand. Undefined
+ * when no city makes the good, or the city makes it itself.
+ */
+export function payoutFor(board: Board, commodity: string, city: string, settings: DemandSettings = {}): number | undefined {
+  const all = haulsByCommodity(board);
+  const haul = all.find((c) => c.commodity === commodity)?.hauls.find((h) => h.city === city);
+  if (!haul) return undefined;
+  const minPayout = settings.minPayout ?? DEFAULTS.minPayout;
+  const fixed = settings.perMilepost !== undefined;
+  const maxPayout = settings.maxPayout ?? (fixed ? Infinity : DEFAULTS.maxPayout);
+  const rate = settings.perMilepost ?? (maxPayout - minPayout) / longHaul(all);
+  const base = fixed ? 0 : minPayout;
+  return Math.max(1, Math.round(Math.min(maxPayout, Math.max(minPayout, base + rate * haul.distance))));
+}
+
+/**
  * The deck a game on this board starts with: the map's own cards, generated
  * ones, or both, as the map's card set says. `defaultSize` is used when the
  * map does not give a size.

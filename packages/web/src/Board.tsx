@@ -32,7 +32,8 @@ import {
 } from './geometry';
 import type { MovePreview, TrackPreview } from './planner';
 
-export type PlanMode = 'build' | 'move' | 'view';
+/** `edit`: the map editor; taps (and, with `dragEdits`, drags) over mileposts go to `onPlanPoint`. */
+export type PlanMode = 'build' | 'move' | 'view' | 'edit';
 
 export interface BoardProps {
   readonly game: GameState;
@@ -48,6 +49,10 @@ export interface BoardProps {
   readonly highlight?: BoardHighlight | null;
   /** Glide the view to this milepost whenever `key` changes (e.g. a move starts). */
   readonly focus?: BoardFocus | null;
+  /** A milepost to ring, e.g. the one open in the map editor. */
+  readonly selected?: Coord | null;
+  /** In `edit` mode: a drag from a milepost paints across mileposts instead of panning. */
+  readonly dragEdits?: boolean;
 }
 
 export interface BoardFocus {
@@ -211,7 +216,7 @@ export function Board(props: BoardProps) {
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, props.highlight, mode]);
+  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, props.highlight, props.selected, mode]);
 
   /* ---- input ---- */
   const hitRadius = (pointerType: string, c: Camera): number => {
@@ -267,7 +272,8 @@ export function Board(props: BoardProps) {
     // Middle or right button, or space held: always pan, even over a milepost.
     const panOnly = e.button === 1 || e.button === 2 || spaceDown.current;
     const hit = panOnly ? undefined : hitTest(p, e.pointerType);
-    const canPlan = propsRef.current.mode !== 'view' && hit !== undefined;
+    const pr = propsRef.current;
+    const canPlan = pr.mode !== 'view' && hit !== undefined && (pr.mode !== 'edit' || !!pr.dragEdits);
     if (panOnly) setCursor('grabbing');
     gesture.current = {
       kind: canPlan ? 'plan' : 'pan',
@@ -688,6 +694,17 @@ function draw(
   }
 
   if (p.highlight) drawHighlight(ctx, game, p.highlight, toW, px, time);
+
+  if (p.selected) {
+    const c = toW(p.selected);
+    hexPath(ctx, c, HEX_SIZE * 0.97, layout === 'flat');
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = px(5);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd34d';
+    ctx.lineWidth = px(2.5);
+    ctx.stroke();
+  }
 
 }
 

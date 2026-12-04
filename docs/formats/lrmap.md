@@ -18,6 +18,7 @@ file's `license` says otherwise.
 | `mileposts` | yes | the board, see below |
 | `features` | no | lines to draw: `coast`, `lake`, `river`, `border` |
 | `demand` | no | the map's card set, see below |
+| `geo` | no | where a real-world map lies on the globe, see below |
 
 ## Mileposts
 
@@ -65,6 +66,22 @@ makes it. `generate` settings, all optional:
 
 Payouts vary by up to 10% either way, so equal distances do not all pay the
 same.
+
+## Real-world maps (`geo`)
+
+Maps laid out from a real region by the map editor keep the grid they were
+built on, so the editor can tell where any milepost lies on the globe (to
+suggest goods for a new city, for instance). Games ignore it.
+
+```json
+"geo": { "lat0": 37, "lon0": -95.75, "spacingKm": 103, "originQ": 13, "originR": 0 }
+```
+
+Mileposts are `spacingKm` apart on a Lambert azimuthal equal-area projection
+centred on `lat0, lon0` (degrees), whose centre lies at axial
+`originQ, originR`. A milepost at `q, r` is
+`x = spacingKm × ((q − originQ) + (r − originR) / 2)` km east and
+`y = spacingKm × √3/2 × (r − originR)` km south of the centre.
 
 ## Suggested goods for real places
 

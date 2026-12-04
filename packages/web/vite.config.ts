@@ -9,6 +9,7 @@ export default defineConfig({
     alias: {
       // Use the engine source directly in dev/build so no pre-build step is needed.
       '@librerails/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
+      '@librerails/mapfmt': fileURLToPath(new URL('../mapfmt/src/index.ts', import.meta.url)),
     },
   },
   server: {

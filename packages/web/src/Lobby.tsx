@@ -39,7 +39,7 @@ function useSavedName(): [string, (n: string) => void] {
 }
 
 /** No room yet: create one or join by code. */
-export function Home({ conn }: { conn: GameConnection }) {
+export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () => void }) {
   const maps = useMaps();
   const [name, setName] = useSavedName();
   const [mapId, setMapId] = useState('');
@@ -128,6 +128,14 @@ export function Home({ conn }: { conn: GameConnection }) {
             Join room
           </button>
         </form>
+
+        <div className="stack">
+          <h3>Make a map</h3>
+          <p className="hint">Lay out a board from any real region, or paint one from scratch, with your own contracts.</p>
+          <button type="button" className="secondary" onClick={onMakeMap}>
+            Open the map editor
+          </button>
+        </div>
       </section>
     </main>
   );

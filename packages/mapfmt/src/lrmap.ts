@@ -50,6 +50,24 @@ export interface LrMapFile {
   readonly features?: readonly LrFeature[];
   /** The map's card set: written cards, generator settings, or both. */
   readonly demand?: LrDemand;
+  /**
+   * Where a real-world map lies on the globe, for the editor (suggesting goods
+   * for a new city, lining up a picture). Games ignore it.
+   */
+  readonly geo?: LrGeo;
+}
+
+/**
+ * The grid of a real-world map: an azimuthal equal-area projection around
+ * `lat0, lon0`; mileposts `spacingKm` apart; the projection's centre at axial
+ * `originQ, originR`.
+ */
+export interface LrGeo {
+  readonly lat0: number;
+  readonly lon0: number;
+  readonly spacingKm: number;
+  readonly originQ: number;
+  readonly originR: number;
 }
 
 export interface LrOffer {
