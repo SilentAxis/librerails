@@ -69,6 +69,43 @@ export function panBy(cam: Camera, dxScreen: number, dyScreen: number): Camera {
   return { ...cam, x: cam.x - dxScreen / cam.zoom, y: cam.y - dyScreen / cam.zoom };
 }
 
+/** The parts of a wheel event that say what the player meant. */
+export interface WheelInput {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  /** 0: pixels, 1: lines, 2: pages. */
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+}
+
+export type WheelIntent =
+  | { readonly kind: 'zoom'; readonly factor: number }
+  | { readonly kind: 'pan'; readonly dx: number; readonly dy: number };
+
+/**
+ * Tell a touchpad from a mouse wheel. Touchpads scroll in small pixel steps
+ * and sideways too; two-finger scrolling should move the map, and a pinch
+ * (sent as ctrl+wheel) zoom it. A mouse wheel moves in big notches and zooms.
+ * `touchpadRecently` keeps a fast touchpad flick, whose steps grow big, from
+ * suddenly zooming mid-gesture.
+ */
+export function readWheel(e: WheelInput, touchpadRecently: boolean): { intent: WheelIntent; touchpad: boolean } {
+  const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  const dx = e.deltaX * scale;
+  const dy = e.deltaY * scale;
+  if (e.ctrlKey || e.metaKey) {
+    const step = Math.max(-60, Math.min(60, dy));
+    return { intent: { kind: 'zoom', factor: Math.exp(-step * 0.01) }, touchpad: touchpadRecently };
+  }
+  if (e.shiftKey) return { intent: { kind: 'pan', dx: -(dx || dy), dy: 0 }, touchpad: touchpadRecently };
+  const touchpad =
+    touchpadRecently || dx !== 0 || (e.deltaMode === 0 && (Math.abs(dy) < 40 || !Number.isInteger(dy)));
+  if (touchpad) return { intent: { kind: 'pan', dx: -dx, dy: -dy }, touchpad };
+  return { intent: { kind: 'zoom', factor: Math.exp(-dy * 0.0015) }, touchpad };
+}
+
 /** A camera that fits the whole board into a viewport, with padding. */
 export function fitBoard(
   board: Board,
