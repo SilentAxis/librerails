@@ -200,7 +200,7 @@ export function createApp(opts: AppOptions): { server: Server; wss: WebSocketSer
       const room = hub.getRoom(roomMatch[1]!);
       if (!room) return json(res, 404, { error: 'no such room' });
       // Seats shown as not connected: live presence is a WebSocket concern.
-      return json(res, 200, room.view(new Set()));
+      return json(res, 200, room.view(new Set(), hub.watcherCount(room.id)));
     }
     if (urlPath.startsWith('/api/')) return json(res, 404, { error: 'not found' });
     return serveStatic(urlPath, req, res);

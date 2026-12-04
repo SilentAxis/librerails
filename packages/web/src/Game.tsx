@@ -17,7 +17,7 @@ import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/cor
 import { Board, type BoardFocus, type BoardHighlight, type PlanMode } from './Board';
 import { DisasterNews, DisasterStrip } from './Disasters';
 import { BoardIndex } from './geometry';
-import type { GameConnection } from './net';
+import { tvUrl, type GameConnection } from './net';
 import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute } from './planner';
 
 type Tab = 'turn' | 'contracts' | 'players' | 'chat';
@@ -43,12 +43,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 
   // The contract offer being pointed at (or tapped): its cities flash on the board.
   const [spot, setSpot] = useState<Spot | null>(null);
-  const highlight = useMemo<BoardHighlight | null>(() => {
-    if (!spot) return null;
-    const sources = game.board.mileposts.filter((m) => m.city?.produces.includes(spot.commodity)).map((m) => m.coord);
-    const dest = game.board.mileposts.find((m) => m.city?.name === spot.city)?.coord ?? null;
-    return { sources, dest };
-  }, [spot, game.board]);
+  const highlight = useMemo(() => spotHighlight(game, spot), [spot, game]);
 
   // A new phase or turn starts with a clean plan.
   useEffect(() => setPlan([]), [game.turn.player, game.turn.phase]);
@@ -64,12 +59,18 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 
   const trainAt = mePlayer?.train.at ?? null;
 
-  // Each of my turns' moves starts with the view on my train.
+  // Each of my turns' moves starts with the view on my train. With a shared
+  // screen showing the whole board, the phone follows my train all turn.
+  const onTv = (conn.room?.watchers ?? 0) > 0;
   const turnKey = `${active.id}/${game.turn.round ?? 0}/${game.turn.seq ?? 0}`;
   const trainFocus = useMemo<BoardFocus | null>(
-    () => (myTurn && phase === 'move' && trainAt ? { at: trainAt, key: `${turnKey}/move` } : null),
-    [myTurn, phase, trainAt, turnKey],
+    () =>
+      myTurn && (phase === 'move' || onTv) && trainAt ? { at: trainAt, key: `${turnKey}/${phase === 'move' ? 'move' : 'turn'}` } : null,
+    [myTurn, phase, trainAt, turnKey, onTv],
   );
+
+  // Show the shared screen what I am planning: the route and the offer I point at.
+  useSharePointer(conn, onTv && myTurn && !game.winner ? me : null, plan, spot);
   // "Show me" on a disaster glides there, until the next turn or phase.
   const [lookAt, setLookAt] = useState<BoardFocus | null>(null);
   useEffect(() => setLookAt(null), [turnKey, phase]);
@@ -258,6 +259,35 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 
 /* ------------------------------------------------------------------ */
 
+/**
+ * Send the shared screens what `seat` is planning, at most every 150 ms (and
+ * once more when it stops changing), and an empty plan when it is over.
+ */
+function useSharePointer(conn: GameConnection, seat: PlayerId | null, plan: readonly Coord[], spot: Spot | null): void {
+  const last = useRef(0);
+  const sent = useRef<string | null>(null);
+  const { point } = conn;
+  useEffect(() => {
+    if (!seat) {
+      if (sent.current) point(sent.current, [], null);
+      sent.current = null;
+      return;
+    }
+    const go = () => {
+      last.current = Date.now();
+      sent.current = seat;
+      point(seat, plan.slice(0, 256), spot);
+    };
+    const wait = 150 - (Date.now() - last.current);
+    if (wait <= 0) {
+      go();
+      return;
+    }
+    const t = setTimeout(go, wait);
+    return () => clearTimeout(t);
+  }, [seat, plan, spot, point]);
+}
+
 function ActionBar(props: {
   game: GameState;
   active: Player;
@@ -377,6 +407,14 @@ function ActionBar(props: {
   );
 }
 
+/** Where a contract offer's goods come from and go to, to flash on the board. */
+export function spotHighlight(game: GameState, spot: Spot | null): BoardHighlight | null {
+  if (!spot) return null;
+  const sources = game.board.mileposts.filter((m) => m.city?.produces.includes(spot.commodity)).map((m) => m.coord);
+  const dest = game.board.mileposts.find((m) => m.city?.name === spot.city)?.coord ?? null;
+  return { sources, dest };
+}
+
 /** True when the current phase is the last thing to do this turn (an empty end phase does not count). */
 function isLastStep(game: GameState): boolean {
   const phases = turnPhases(game.ruleset, game.turn.round ?? 1);
@@ -385,7 +423,7 @@ function isLastStep(game: GameState): boolean {
 }
 
 /** The phase, and the opening round when the rules have build-only openings. */
-function phaseLabel(game: GameState): string {
+export function phaseLabel(game: GameState): string {
   const opening = game.ruleset.initialBuildTurns ?? 0;
   const round = game.turn.round ?? 1;
   if (round <= opening) return `opening ${round}/${opening}: build`;
@@ -517,7 +555,7 @@ function TrainPanel({
 }
 
 /** A contract offer to show on the map. */
-interface Spot {
+export interface Spot {
   readonly commodity: string;
   readonly city: string;
 }
@@ -539,6 +577,10 @@ function Contracts({
 }) {
   // Leaving the tab stops the flashing.
   useEffect(() => () => onSpot(null), [onSpot]);
+  // Was the offer being tapped already shown when the tap began? A tap
+  // focuses the offer (which shows it) before its click, so the click alone
+  // cannot tell a first tap from a second.
+  const shownAtPress = useRef(false);
   if (!me) return <p className="muted">You are watching this game.</p>;
   const discard: Action = { type: 'DISCARD_HAND', player: me.id };
   const canDiscard = myTurn && !!game.ruleset.discardHand && allowed(game, discard);
@@ -562,21 +604,27 @@ function Contracts({
         <div key={card.id} className="contract">
           {card.offers.map((o, i) => {
             const carrying = me.train.load.includes(o.commodity);
+            const shown = spot?.commodity === o.commodity && spot.city === o.city;
             return (
               <div
                 key={i}
-                className={`offer${carrying ? ' carrying' : ''}${spot?.commodity === o.commodity && spot.city === o.city ? ' spotted' : ''}`}
+                className={`offer${carrying ? ' carrying' : ''}${shown ? ' spotted' : ''}`}
                 role="button"
                 tabIndex={0}
                 title={`Show where ${o.commodity} comes from and ${o.city} on the map`}
                 // Mouse: point at an offer to show it. Touch: tap to show, tap again to hide.
                 onPointerEnter={(e) => e.pointerType === 'mouse' && onSpot({ commodity: o.commodity, city: o.city })}
+                onPointerDown={(e) => {
+                  // A mouse already showed it on the way in: a click then hides it.
+                  shownAtPress.current = e.pointerType === 'mouse' || shown;
+                }}
                 onPointerLeave={(e) => e.pointerType === 'mouse' && onSpot(null)}
                 onFocus={() => onSpot({ commodity: o.commodity, city: o.city })}
                 onBlur={() => onSpot(null)}
-                onClick={() =>
-                  onSpot(spot?.commodity === o.commodity && spot.city === o.city ? null : { commodity: o.commodity, city: o.city })
-                }
+                onClick={() => {
+                  onSpot(shownAtPress.current ? null : { commodity: o.commodity, city: o.city });
+                  shownAtPress.current = false;
+                }}
               >
                 <span className="commodity">{o.commodity}</span>
                 <span className="arrow">→</span>
@@ -695,6 +743,10 @@ export function GameMenu({ conn }: { conn: GameConnection }) {
             >
               Back to menu
             </button>
+            <p className="hint">
+              Show the board on a TV: open <b>{tvUrl(conn.roomId)}</b> on a computer or tablet connected to it
+              (AirPlay works).
+            </p>
             <p className="hint">
               {over
                 ? 'The game is over.'

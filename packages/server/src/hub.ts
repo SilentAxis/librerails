@@ -8,9 +8,9 @@
  */
 
 import { BOT_TURN_ACTION_LIMIT, chooseBotAction, RULESETS } from '@librerails/core';
-import type { Action, Board, BotLevel, GameState } from '@librerails/core';
+import type { Action, Board, BotLevel, Coord, GameState } from '@librerails/core';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
-import type { ClientMessage, ServerMessage } from './protocol.js';
+import type { ClientMessage, PointerSpot, ServerMessage } from './protocol.js';
 import { newRoomId, Room } from './room.js';
 import type { SnapshotStore } from './store.js';
 
@@ -33,6 +33,8 @@ export interface HubOptions {
 interface ConnState {
   roomId: string | null;
   readonly seats: Set<string>;
+  /** The room this connection watches as a shared screen, if any. */
+  watching: string | null;
 }
 
 export class Hub {
@@ -40,6 +42,8 @@ export class Hub {
   /** roomId → seatId → the connection currently holding that seat. */
   private readonly holders = new Map<string, Map<string, Conn>>();
   private readonly conns = new Map<Conn, ConnState>();
+  /** roomId → connections watching it without a seat (shared screens). */
+  private readonly watchers = new Map<string, Set<Conn>>();
   /** Rooms with a computer move scheduled. */
   private readonly botTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** roomId → actions the bot on turn has taken this turn (safety net). */
@@ -90,14 +94,21 @@ export class Hub {
   }
 
   connect(conn: Conn): void {
-    this.conns.set(conn, { roomId: null, seats: new Set() });
+    this.conns.set(conn, { roomId: null, seats: new Set(), watching: null });
     conn.send({ type: 'Hello', protocol: PROTOCOL_VERSION });
   }
 
   disconnect(conn: Conn): void {
     const st = this.conns.get(conn);
     this.conns.delete(conn);
-    if (st) this.release(conn, st);
+    if (!st) return;
+    this.release(conn, st);
+    this.unwatch(conn, st);
+  }
+
+  /** How many shared screens watch a room. */
+  watcherCount(roomId: string): number {
+    return this.watchers.get(roomId)?.size ?? 0;
   }
 
   handle(conn: Conn, raw: string): void {
@@ -134,6 +145,13 @@ export class Hub {
         return this.intent(st, msg.roomId, msg.action);
       case 'Undo':
         return this.undo(st, msg.roomId, msg.seat);
+      case 'WatchRoom':
+        return this.watch(conn, st, msg.roomId);
+      case 'Unwatch':
+        this.unwatch(conn, st);
+        return;
+      case 'Pointer':
+        return this.pointer(st, msg.roomId, msg.seat, msg.plan, msg.spot);
       case 'Chat': {
         const room = this.member(st, msg.roomId);
         if (typeof room === 'string') return room;
@@ -213,6 +231,45 @@ export class Hub {
     if (st.seats.size === 0) st.roomId = null;
     this.persist(room);
     this.broadcastRoom(room, conn);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Shared screens                                                   */
+  /* ---------------------------------------------------------------- */
+
+  private watch(conn: Conn, st: ConnState, roomId: string): string | void {
+    const room = this.rooms.get(roomId);
+    if (!room) return 'no such room';
+    if (st.watching !== roomId) {
+      this.unwatch(conn, st);
+      st.watching = roomId;
+      let set = this.watchers.get(roomId);
+      if (!set) this.watchers.set(roomId, (set = new Set()));
+      set.add(conn);
+    }
+    conn.send({ type: 'Watching', roomId });
+    this.broadcastRoom(room);
+    if (room.game) conn.send(this.stateSync(room, room.game));
+  }
+
+  private unwatch(conn: Conn, st: ConnState): void {
+    const roomId = st.watching;
+    if (!roomId) return;
+    st.watching = null;
+    const set = this.watchers.get(roomId);
+    set?.delete(conn);
+    if (set && set.size === 0) this.watchers.delete(roomId);
+    const room = this.rooms.get(roomId);
+    if (room) this.broadcastRoom(room);
+  }
+
+  /** Forward what a player is planning to the room's shared screens. */
+  private pointer(st: ConnState, roomId: string, seat: string, plan: readonly Coord[], spot?: PointerSpot): string | void {
+    const room = this.member(st, roomId);
+    if (typeof room === 'string') return room;
+    if (!st.seats.has(seat)) return 'you do not hold that seat';
+    const msg: ServerMessage = { type: 'Pointer', roomId, seat, plan, ...(spot ? { spot } : {}) };
+    for (const c of this.watchers.get(roomId) ?? []) c.send(msg);
   }
 
   private hostRoom(st: ConnState, roomId: string): Room | string {
@@ -383,8 +440,9 @@ export class Hub {
     return new Set(this.holders.get(roomId)?.keys() ?? []);
   }
 
+  /** Everyone who hears about a room: seat holders and shared screens. */
   private roomConns(roomId: string): Set<Conn> {
-    return new Set(this.holders.get(roomId)?.values() ?? []);
+    return new Set([...(this.holders.get(roomId)?.values() ?? []), ...(this.watchers.get(roomId) ?? [])]);
   }
 
   private broadcast(roomId: string, msg: ServerMessage): void {
@@ -392,7 +450,7 @@ export class Hub {
   }
 
   private broadcastRoom(room: Room, also?: Conn): void {
-    const msg: ServerMessage = { type: 'RoomState', room: room.view(this.connectedSeats(room.id)) };
+    const msg: ServerMessage = { type: 'RoomState', room: room.view(this.connectedSeats(room.id), this.watcherCount(room.id)) };
     const targets = this.roomConns(room.id);
     if (also) targets.add(also);
     for (const c of targets) c.send(msg);

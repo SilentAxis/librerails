@@ -146,7 +146,8 @@ export class Room {
     return this.snap;
   }
 
-  view(connected: ReadonlySet<string>): RoomView {
+  /** `watchers`: how many shared screens watch the room. */
+  view(connected: ReadonlySet<string>, watchers = 0): RoomView {
     return {
       id: this.snap.id,
       mapId: this.snap.mapId,
@@ -164,6 +165,7 @@ export class Room {
         connected: !!s.bot || connected.has(s.id),
       })),
       maxSeats: MAX_SEATS,
+      watchers,
     };
   }
 

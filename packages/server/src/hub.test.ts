@@ -499,3 +499,107 @@ describe("a map's own card set", () => {
     expect(play(false)).toBe(0);
   });
 });
+
+describe('Hub: shared screens (watchers)', () => {
+  it('a watcher sees the room and the game without taking a seat', () => {
+    const s = setup();
+    const tv = s.conn();
+    const host = s.conn();
+    const roomId = s.createRoom(tv);
+    s.send(tv, { type: 'WatchRoom', roomId });
+    expect(tv.last('Watching')).toEqual({ type: 'Watching', roomId });
+    expect(tv.last('RoomState')?.room.watchers).toBe(1);
+    expect(tv.last('RoomState')?.room.seats).toHaveLength(0);
+
+    const { seat } = s.join(host, roomId, 'Ada');
+    // The first person to sit down hosts; the screen holds nothing.
+    expect(tv.last('RoomState')?.room.host).toBe(seat);
+    expect(host.last('RoomState')?.room.watchers).toBe(1);
+
+    s.send(host, { type: 'StartGame', roomId });
+    expect(tv.last('StateSync')?.state.players).toHaveLength(1);
+    s.send(host, endPhase(roomId, seat));
+    expect(tv.last('StateSync')?.state.turn.phase).toBe(host.last('StateSync')?.state.turn.phase);
+  });
+
+  it('a watcher can do nothing in the room', () => {
+    const s = setup();
+    const tv = s.conn();
+    const host = s.conn();
+    const roomId = s.createRoom(host);
+    const { seat } = s.join(host, roomId, 'Ada');
+    s.send(tv, { type: 'WatchRoom', roomId });
+    s.send(tv, { type: 'StartGame', roomId });
+    expect(tv.last('Error')?.error).toBe('join the room first');
+    s.send(host, { type: 'StartGame', roomId });
+    tv.clear();
+    s.send(tv, endPhase(roomId, seat));
+    expect(tv.last('Error')?.error).toBe('join the room first');
+    s.send(tv, { type: 'Chat', roomId, seat, text: 'hi' });
+    expect(tv.last('Error')).toBeDefined();
+  });
+
+  it('watching a missing room fails, and late watchers get the game straight away', () => {
+    const s = setup();
+    const tv = s.conn();
+    s.send(tv, { type: 'WatchRoom', roomId: 'ZZZZZZ' });
+    expect(tv.last('Error')?.error).toBe('no such room');
+
+    const host = s.conn();
+    const roomId = s.createRoom(host);
+    s.join(host, roomId, 'Ada');
+    s.send(host, { type: 'StartGame', roomId });
+    s.send(tv, { type: 'WatchRoom', roomId });
+    expect(tv.last('StateSync')?.roomId).toBe(roomId);
+  });
+
+  it('counts watchers as they come and go', () => {
+    const s = setup();
+    const host = s.conn();
+    const roomId = s.createRoom(host);
+    s.join(host, roomId, 'Ada');
+    const tv1 = s.conn();
+    const tv2 = s.conn();
+    s.send(tv1, { type: 'WatchRoom', roomId });
+    s.send(tv2, { type: 'WatchRoom', roomId });
+    s.send(tv2, { type: 'WatchRoom', roomId }); // again: still one
+    expect(host.last('RoomState')?.room.watchers).toBe(2);
+    expect(s.hub.watcherCount(roomId)).toBe(2);
+    s.hub.disconnect(tv1);
+    expect(host.last('RoomState')?.room.watchers).toBe(1);
+    s.send(tv2, { type: 'Unwatch' });
+    expect(host.last('RoomState')?.room.watchers).toBe(0);
+    host.clear();
+    s.send(host, { type: 'Chat', roomId, seat: 'p1', text: 'anyone?' });
+    expect(tv2.last('Chat')).toBeUndefined();
+  });
+
+  it('forwards the planning player’s pointer to watchers only', () => {
+    const s = setup();
+    const host = s.conn();
+    const other = s.conn();
+    const tv = s.conn();
+    const roomId = s.createRoom(host);
+    const { seat } = s.join(host, roomId, 'Ada');
+    s.join(other, roomId, 'Bo');
+    s.send(tv, { type: 'WatchRoom', roomId });
+    const plan = [
+      { q: 1, r: 2 },
+      { q: 2, r: 2 },
+    ];
+    s.send(host, { type: 'Pointer', roomId, seat, plan, spot: { commodity: 'Coal', city: 'Alpha' } });
+    expect(tv.last('Pointer')).toEqual({ type: 'Pointer', roomId, seat, plan, spot: { commodity: 'Coal', city: 'Alpha' } });
+    expect(other.last('Pointer')).toBeUndefined();
+    expect(host.last('Pointer')).toBeUndefined();
+
+    // Only for a seat you hold, and only well-formed plans.
+    s.send(other, { type: 'Pointer', roomId, seat, plan: [] });
+    expect(other.last('Error')?.error).toBe('you do not hold that seat');
+    s.send(host, { type: 'Pointer', roomId, seat, plan: [{ q: 'x', r: 1 }] });
+    expect(host.last('Error')?.error).toMatch(/invalid Pointer: plan/);
+    s.send(host, { type: 'Pointer', roomId, seat, plan: Array.from({ length: 300 }, () => ({ q: 0, r: 0 })) });
+    expect(host.last('Error')?.error).toMatch(/invalid Pointer: plan/);
+    s.send(tv, { type: 'Pointer', roomId, seat, plan: [] });
+    expect(tv.last('Error')?.error).toBe('join the room first');
+  });
+});

@@ -52,10 +52,13 @@ export function DisasterNews({
   game,
   mine,
   onLook,
+  autoCloseMs,
 }: {
   game: GameState;
   mine: readonly string[];
   onLook: (at: Coord) => void;
+  /** A shared screen nobody touches: show each for this long, without buttons. */
+  autoCloseMs?: number;
 }) {
   const now = game.disasters ?? [];
   // Disasters already in force when the game was opened are not news.
@@ -69,6 +72,15 @@ export function DisasterNews({
   }, [now]);
 
   const fresh = now.find((a) => !seen.current!.has(keyOf(a)));
+  const freshKey = fresh ? keyOf(fresh) : null;
+  useEffect(() => {
+    if (!freshKey || !autoCloseMs) return;
+    const t = setTimeout(() => {
+      seen.current!.add(freshKey);
+      bump((n) => n + 1);
+    }, autoCloseMs);
+    return () => clearTimeout(t);
+  }, [freshKey, autoCloseMs]);
   if (!fresh) return null;
   const { title, effect } = describeDisaster(fresh.disaster);
   const dismiss = () => {
@@ -91,7 +103,7 @@ export function DisasterNews({
         </p>
       ))}
       <p className="hint">{until(game, fresh, mine)}</p>
-      <div className="actions">
+      {!autoCloseMs && <div className="actions">
         <button
           type="button"
           className="secondary"
@@ -105,7 +117,7 @@ export function DisasterNews({
         <button type="button" onClick={dismiss}>
           OK
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -42,6 +42,15 @@ with tests.
 - ✅ Undo within your turn: builds, moves, loads and phase changes, one at a
   time (deliveries are final); End turn on the last step.
 - ✅ Map lines: coastlines, lake shores, rivers and borders (drawing only).
+- ✅ Big screen + phones: `/tv` shows a room on a TV (the whole board, whose
+  turn it is, every player's cash, train and cargo, disaster news, and a QR
+  code to join) while everyone plays from their own phone. It watches without
+  a seat and needs no input once the game is on. The player on turn's planned
+  route and the contract offer they point at show on the TV as they go, and
+  the phone follows its own train. For an Apple TV, AirPlay the `/tv` page
+  from a Mac (as a separate display) or an iPad; a smart TV's own browser, a
+  laptop on HDMI or a casting stick work the same way. A native tvOS app is
+  not planned (see Later).
 - Still to do: turn timer (needs server support), animations, keyboard-only
   board navigation.
 
@@ -100,10 +109,13 @@ with tests.
   maker's browser lets them change or delete a map; saved maps show in the
   lobby as made by players, and open in the editor (other people's as a copy).
 - Still to do: several original, CC-BY-SA maps; difficulty levels; letting the
-  host hand a seat whose player has gone offline to the computer; spectating;
-  match history; accessibility pass; i18n.
+  host hand a seat whose player has gone offline to the computer; spectating
+  from a phone (shared screens can already watch); match history; accessibility pass; i18n.
 
 ## Later / ideas
+- A native tvOS app, so an Apple TV can show a game without another device
+  AirPlaying to it. tvOS has no web view, so it would need its own board
+  renderer talking the same WebSocket protocol as a watcher.
 - Play-by-"async" (take your turn whenever) as a modern replacement for the old
   play-by-email flow.
 - Tournament/ranked rooms, replay sharing.
