@@ -8,9 +8,9 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { asGameId, buildDemandDeck, createGame, reduce, RULESETS, rulesetById } from '@librerails/core';
+import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById } from '@librerails/core';
 import type { BotLevel } from '@librerails/core';
-import type { Action, Board, GameState } from '@librerails/core';
+import type { Action, Board, DemandCard, GameState } from '@librerails/core';
 import type { RoomStatus, RoomView } from './protocol.js';
 
 export const MAX_SEATS = 6;
@@ -37,6 +37,8 @@ export interface RoomSnapshot {
   readonly mapId: string;
   /** Rules version (see RULESETS in core). Older snapshots have none: the house rules. */
   readonly rulesetId?: string;
+  /** Disaster cards in the deck. Older snapshots have none: no disasters. */
+  readonly disasters?: boolean;
   readonly createdAt: string;
   readonly status: RoomStatus;
   readonly seats: readonly Seat[];
@@ -86,6 +88,11 @@ export function deckSizeFor(board: Board): number {
   return Math.max(24, 2 * board.mileposts.filter((m) => m.city).length);
 }
 
+/** The contract deck, with disaster cards added when the room has them. */
+function withDisasters(board: Board, seed: number, deck: DemandCard[], on: boolean): DemandCard[] {
+  return on ? [...deck, ...disasterCards(board, seed, deck.length)] : deck;
+}
+
 export class Room {
   private snap: RoomSnapshot;
 
@@ -93,12 +100,13 @@ export class Room {
     this.snap = snap;
   }
 
-  static create(id: string, mapId: string, now: Date, rulesetId: string = RULESETS[0]!.id!): Room {
+  static create(id: string, mapId: string, now: Date, rulesetId: string = RULESETS[0]!.id!, disasters = true): Room {
     return new Room({
       version: SNAPSHOT_VERSION,
       id,
       mapId,
       rulesetId: rulesetById(rulesetId).id!,
+      disasters,
       createdAt: now.toISOString(),
       status: 'lobby',
       seats: [],
@@ -143,6 +151,7 @@ export class Room {
       id: this.snap.id,
       mapId: this.snap.mapId,
       rulesetId: this.snap.rulesetId ?? 'house',
+      disasters: !!this.snap.disasters,
       status: this.snap.status,
       host: this.host,
       seats: this.snap.seats.map((s) => ({
@@ -260,7 +269,7 @@ export class Room {
       board,
       ruleset: rulesetById(this.snap.rulesetId ?? 'house'),
       players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
-      demandDeck: buildDemandDeck(board, seed, deckSizeFor(board)),
+      demandDeck: withDisasters(board, seed, buildDemandDeck(board, seed, deckSizeFor(board)), !!this.snap.disasters),
       seed,
     });
     this.snap = { ...this.snap, status: 'playing', seed, game, log: [], undoBase: game, undoLog: [] };

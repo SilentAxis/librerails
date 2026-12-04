@@ -38,7 +38,7 @@ import {
   type TileFetcher,
 } from '@librerails/mapfmt';
 import { Board, type BoardFocus } from './Board';
-import { BoardIndex } from './geometry';
+import { BoardIndex, toWorld, type Point } from './geometry';
 import {
   blankMap,
   checkMap,
@@ -56,9 +56,13 @@ import {
   viewBoard,
   type EditDoc,
 } from './mapEdit';
+import { deleteMap, fetchMap, listMaps, ownsMap, saveMap, type ServerMapInfo } from './savedMaps';
+import { apply, fitTransform, loadPicture, storePicture, twoPinTransform, unapply, type Affine } from './trace';
 import { WorldMap, type WorldTool } from './WorldMap';
 
 const DRAFT_KEY = 'librerails:editor-draft';
+/** The server id the draft is saved under, if it has been saved there. */
+const SERVER_ID_KEY = 'librerails:editor-server-id';
 
 /* ------------------------------------------------------------------ */
 /* Data                                                                */
@@ -144,8 +148,18 @@ function loadDraft(): EditDoc | null {
   }
 }
 
-export function MapEditor({ onClose }: { onClose: () => void }) {
+export function MapEditor({ onClose, onPlay }: { onClose: () => void; onPlay: (mapId: string) => void }) {
   const [doc, setDoc] = useState<EditDoc | null>(loadDraft);
+  const [serverId, setServerIdState] = useState<string | null>(() => localStorage.getItem(SERVER_ID_KEY));
+  const setServerId = useCallback((id: string | null) => {
+    setServerIdState(id);
+    try {
+      if (id) localStorage.setItem(SERVER_ID_KEY, id);
+      else localStorage.removeItem(SERVER_ID_KEY);
+    } catch {
+      /* not kept */
+    }
+  }, []);
   const past = useRef<EditDoc[]>([]);
   const future = useRef<EditDoc[]>([]);
   const [, bump] = useState(0);
@@ -196,16 +210,24 @@ export function MapEditor({ onClose }: { onClose: () => void }) {
     bump((n) => n + 1);
   }, []);
 
-  const start = (d: EditDoc) => {
+  /** The version last saved to (or opened from) the server in this visit. */
+  const [savedDoc, setSavedDoc] = useState<EditDoc | null>(null);
+  const start = (d: EditDoc, savedAs: string | null = null) => {
     past.current = [];
     future.current = [];
     setDoc(d);
+    setServerId(savedAs);
+    setSavedDoc(savedAs ? d : null);
   };
   const discard = () => {
-    if (!window.confirm('Start a new map? The map you are working on will be lost unless you downloaded it.')) return;
+    const ask = serverId
+      ? 'Start a new map? This one stays saved on the server, but changes since the last save will be lost.'
+      : 'Start a new map? The map you are working on will be lost unless you downloaded it.';
+    if (!window.confirm(ask)) return;
     past.current = [];
     future.current = [];
     setDoc(null);
+    setServerId(null);
   };
 
   if (!doc) return <NewMap onStart={start} onClose={onClose} />;
@@ -220,6 +242,11 @@ export function MapEditor({ onClose }: { onClose: () => void }) {
       canRedo={future.current.length > 0}
       onNew={discard}
       onClose={onClose}
+      serverId={serverId}
+      setServerId={setServerId}
+      savedDoc={savedDoc}
+      setSavedDoc={setSavedDoc}
+      onPlay={onPlay}
     />
   );
 }
@@ -228,7 +255,7 @@ export function MapEditor({ onClose }: { onClose: () => void }) {
 /* Step 1: a new map                                                   */
 /* ------------------------------------------------------------------ */
 
-function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: () => void }) {
+function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string | null) => void; onClose: () => void }) {
   const { geo, error: geoError } = useGeo();
   const [box, setBox] = useState<GeoBox | null>(null);
   const [fly, setFly] = useState(0);
@@ -239,6 +266,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: 
   const [cities, setCities] = useState({ major: 6, medium: 12, small: 30 });
   const [useElevation, setUseElevation] = useState(true);
   const [stateBorders, setStateBorders] = useState(true);
+  const [climate, setClimate] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blank, setBlank] = useState({ cols: 50, rows: 34 });
@@ -284,6 +312,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: 
         spacingKm: spacing,
         elevation,
         stateBorders,
+        climate,
         ...(autoCities ? {} : { cities }),
       });
       if (result.warnings.length + warnings.length > 0) {
@@ -403,6 +432,10 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: 
             <input type="checkbox" checked={stateBorders} onChange={(e) => setStateBorders(e.target.checked)} />
             Draw state and province borders
           </label>
+          <label className="check">
+            <input type="checkbox" checked={climate} onChange={(e) => setClimate(e.target.checked)} />
+            Deserts and tundra where the climate has them
+          </label>
           {error && (
             <p className="notice" role="alert">
               {error}
@@ -432,6 +465,7 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: 
           >
             Start from a blank sea
           </button>
+          <OpenSaved onOpen={onStart} onError={setError} />
           <label className="button-like secondary">
             Open a map file…
             <input type="file" accept=".json,.lrmap,application/json" hidden onChange={(e) => void openFile(e.target.files?.[0])} />
@@ -443,12 +477,79 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc) => void; onClose: 
   );
 }
 
+/** Open a map saved on this server: your own to change, anyone else's as a copy. */
+function OpenSaved({
+  onOpen,
+  onError,
+}: {
+  onOpen: (d: EditDoc, savedAs?: string | null) => void;
+  onError: (msg: string | null) => void;
+}) {
+  const [maps, setMaps] = useState<ServerMapInfo[] | null>(null);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void listMaps()
+      .then(setMaps)
+      .catch(() => setMaps([]));
+  }, []);
+  if (!maps || maps.length === 0) return null;
+  const chosen = pick || maps[0]!.id;
+  const own = ownsMap(chosen);
+  const open = async () => {
+    onError(null);
+    setBusy(true);
+    try {
+      const d = await fetchMap(chosen);
+      if (own) onOpen(d, chosen);
+      else onOpen({ ...d, id: `${slug(d.name)}-${Date.now().toString(36)}` }, null);
+    } catch (e) {
+      onError(`Could not open that map: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="row-form">
+      <label className="field grow">
+        <span>A map on this server</span>
+        <select value={chosen} onChange={(e) => setPick(e.target.value)}>
+          {maps.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+              {m.custom ? (ownsMap(m.id) ? ' (yours)' : m.author ? ` (by ${m.author})` : '') : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void open()}>
+        {own ? 'Open' : 'Open a copy'}
+      </button>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Step 2: editing                                                     */
 /* ------------------------------------------------------------------ */
 
 type Tool = 'select' | 'paint' | 'city';
-type Tab = 'edit' | 'cities' | 'cards' | 'map';
+type Tab = 'edit' | 'cities' | 'cards' | 'picture' | 'map';
+
+/** A picture to trace over, kept in this browser only. */
+interface Picture {
+  readonly image: ImageBitmap;
+  readonly blob: Blob;
+  readonly m: Affine;
+  readonly opacity: number;
+}
+
+/** Lining a picture up: pick a place on it, then where it goes on the board; twice. */
+type Pinning =
+  | { step: 'pic1' }
+  | { step: 'board1'; u1: Point }
+  | { step: 'pic2'; u1: Point; w1: Point }
+  | { step: 'board2'; u1: Point; w1: Point; u2: Point };
 
 const TERRAINS: readonly { t: Terrain; label: string; color: string }[] = [
   { t: 'plain', label: 'Plain', color: '#3b6a46' },
@@ -456,6 +557,9 @@ const TERRAINS: readonly { t: Terrain; label: string; color: string }[] = [
   { t: 'hill', label: 'Hill', color: '#7a6a3a' },
   { t: 'mountain', label: 'Mountain', color: '#6b6b78' },
   { t: 'alpine', label: 'Alpine', color: '#9aa0ab' },
+  { t: 'hot-desert', label: 'Hot desert', color: '#c9a557' },
+  { t: 'cold-desert', label: 'Cold desert', color: '#9e9478' },
+  { t: 'tundra', label: 'Tundra', color: '#8fb0ab' },
   { t: 'water', label: 'Water', color: '#1f4f75' },
 ];
 
@@ -491,6 +595,11 @@ interface EditProps {
   readonly canRedo: boolean;
   readonly onNew: () => void;
   readonly onClose: () => void;
+  readonly serverId: string | null;
+  readonly setServerId: (id: string | null) => void;
+  readonly savedDoc: EditDoc | null;
+  readonly setSavedDoc: (d: EditDoc | null) => void;
+  readonly onPlay: (mapId: string) => void;
 }
 
 function EditMap(props: EditProps) {
@@ -562,6 +671,123 @@ function EditMap(props: EditProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [props.undo, props.redo]);
 
+  /* ---- a picture to trace ---- */
+  const [picture, setPictureState] = useState<Picture | null>(null);
+  const [showPicture, setShowPicture] = useState(true);
+  const [pinning, setPinning] = useState<Pinning | null>(null);
+  const storeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Change the picture, and keep it (and where it sits) a moment later. */
+  const setPicture = useCallback(
+    (p: Picture | null) => {
+      setPictureState(p);
+      clearTimeout(storeTimer.current);
+      const mapId = doc.id;
+      storeTimer.current = setTimeout(() => {
+        void storePicture(p ? { mapId, blob: p.blob, m: p.m, opacity: p.opacity } : null);
+      }, 400);
+    },
+    [doc.id],
+  );
+  useEffect(() => {
+    setPictureState(null);
+    setPinning(null);
+    let gone = false;
+    void loadPicture(doc.id).then(async (p) => {
+      if (!p || gone) return;
+      try {
+        const image = await createImageBitmap(p.blob);
+        if (!gone) setPictureState({ image, blob: p.blob, m: p.m, opacity: p.opacity });
+      } catch {
+        /* unreadable: forget it */
+      }
+    });
+    return () => {
+      gone = true;
+    };
+  }, [doc.id]);
+
+  const boardBox = useMemo(() => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const m of board.mileposts) {
+      const w = toWorld(m.coord, board.layout ?? 'pointy');
+      x0 = Math.min(x0, w.x);
+      y0 = Math.min(y0, w.y);
+      x1 = Math.max(x1, w.x);
+      y1 = Math.max(y1, w.y);
+    }
+    return { x0, y0, x1, y1 };
+  }, [board]);
+
+  const choosePicture = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const image = await createImageBitmap(file);
+      setPicture({ image, blob: file, m: fitTransform(image.width, image.height, boardBox), opacity: 0.5 });
+      setShowPicture(true);
+      setPinning({ step: 'pic1' });
+    } catch {
+      window.alert('That file is not a picture this browser can read.');
+    }
+  };
+
+  /** A tap while lining up the picture. Board taps snap to the milepost under them. */
+  const onPinTap = useCallback(
+    (w: Point) => {
+      if (!picture || !pinning) return;
+      const near = index.nearest(w);
+      const snapped = near ? toWorld(near.coord, board.layout ?? 'pointy') : w;
+      switch (pinning.step) {
+        case 'pic1': {
+          const u1 = unapply(picture.m, w);
+          if (u1) setPinning({ step: 'board1', u1 });
+          return;
+        }
+        case 'board1': {
+          // Slide the picture so the place sits where it was put, to judge the next pin by.
+          const at = apply(picture.m, pinning.u1);
+          const m = picture.m;
+          setPicture({ ...picture, m: [m[0], m[1], m[2], m[3], m[4] + snapped.x - at.x, m[5] + snapped.y - at.y] });
+          setPinning({ step: 'pic2', u1: pinning.u1, w1: snapped });
+          return;
+        }
+        case 'pic2': {
+          const u2 = unapply(picture.m, w);
+          if (u2) setPinning({ step: 'board2', u1: pinning.u1, w1: pinning.w1, u2 });
+          return;
+        }
+        case 'board2': {
+          const m = twoPinTransform(pinning.u1, pinning.w1, pinning.u2, snapped);
+          if (m) setPicture({ ...picture, m });
+          setPinning(null);
+          return;
+        }
+      }
+    },
+    [picture, pinning, index, board.layout, setPicture],
+  );
+
+  const marks = useMemo<Point[]>(() => {
+    if (!picture || !pinning) return [];
+    switch (pinning.step) {
+      case 'pic1':
+        return [];
+      case 'board1':
+        return [apply(picture.m, pinning.u1)];
+      case 'pic2':
+        return [pinning.w1];
+      case 'board2':
+        return [pinning.w1, apply(picture.m, pinning.u2)];
+    }
+  }, [picture, pinning]);
+
+  const underlay = useMemo(
+    () => (picture && showPicture ? { image: picture.image, m: picture.m, opacity: picture.opacity } : null),
+    [picture, showPicture],
+  );
+
   const check = useMemo(() => checkMap(doc), [doc]);
   const goTo = (c: Coord) => {
     setSelected(c);
@@ -582,9 +808,24 @@ function EditMap(props: EditProps) {
           movePreview={null}
           onPlanPoint={onPoint}
           selected={selected}
-          dragEdits={tool === 'paint'}
+          dragEdits={tool === 'paint' && !pinning}
           focus={focus}
+          underlay={underlay}
+          marks={marks}
+          onWorldTap={pinning ? onPinTap : null}
         />
+        {pinning && (
+          <div className="ed-pinbar" role="status">
+            <span>
+              {pinning.step === 'pic1' || pinning.step === 'pic2'
+                ? `Tap a place you can find on the board, on the picture (${pinning.step === 'pic1' ? 'first' : 'second'} of two).`
+                : 'Now tap where that place is on the board.'}
+            </span>
+            <button type="button" className="ghost" onClick={() => setPinning(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
         <div className="ed-toolbar">
           {(
             [
@@ -620,6 +861,7 @@ function EditMap(props: EditProps) {
               ['edit', 'Edit'],
               ['cities', 'Cities'],
               ['cards', 'Contracts'],
+              ['picture', 'Picture'],
               ['map', 'Map'],
             ] as const
           ).map(([t, label]) => (
@@ -651,7 +893,42 @@ function EditMap(props: EditProps) {
           )}
           {tab === 'cities' && <CitiesTab doc={doc} onPick={goTo} />}
           {tab === 'cards' && <CardsTab doc={doc} commit={commit} />}
-          {tab === 'map' && <MapTab doc={doc} commit={commit} check={check} onNew={props.onNew} onClose={props.onClose} />}
+          {tab === 'picture' && (
+            <PictureTab
+              picture={picture}
+              show={showPicture}
+              setShow={setShowPicture}
+              onChoose={(f) => void choosePicture(f)}
+              setOpacity={(opacity) => picture && setPicture({ ...picture, opacity })}
+              onPin={() => {
+                setShowPicture(true);
+                setPinning({ step: 'pic1' });
+              }}
+              pinning={pinning !== null}
+              onFit={() =>
+                picture &&
+                setPicture({ ...picture, m: fitTransform(picture.image.width, picture.image.height, boardBox) })
+              }
+              onRemove={() => {
+                setPicture(null);
+                setPinning(null);
+              }}
+            />
+          )}
+          {tab === 'map' && (
+            <MapTab
+              doc={doc}
+              commit={commit}
+              check={check}
+              onNew={props.onNew}
+              onClose={props.onClose}
+              serverId={props.serverId}
+              setServerId={props.setServerId}
+              savedDoc={props.savedDoc}
+              setSavedDoc={props.setSavedDoc}
+              onPlay={props.onPlay}
+            />
+          )}
         </div>
       </aside>
     </div>
@@ -1098,6 +1375,69 @@ function CardsTab({ doc, commit }: { doc: EditDoc; commit: (d: EditDoc) => void 
   );
 }
 
+/* ---- Picture tab: trace over a picture ---- */
+
+function PictureTab(props: {
+  picture: Picture | null;
+  show: boolean;
+  setShow: (v: boolean) => void;
+  onChoose: (f: File | undefined) => void;
+  setOpacity: (v: number) => void;
+  onPin: () => void;
+  pinning: boolean;
+  onFit: () => void;
+  onRemove: () => void;
+}) {
+  const { picture } = props;
+  return (
+    <div className="stack">
+      <p className="hint">
+        Lay a picture of a map under the board and paint and place cities over it. Pin two places on the picture to
+        where they are on the board, and it is moved, turned and sized to match.
+      </p>
+      <label className="button-like secondary">
+        {picture ? 'Choose another picture…' : 'Choose a picture…'}
+        <input type="file" accept="image/*" hidden onChange={(e) => props.onChoose(e.target.files?.[0])} />
+      </label>
+      {picture && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={props.show} onChange={(e) => props.setShow(e.target.checked)} />
+            Show the picture
+          </label>
+          <label className="field">
+            <span>See-through: {Math.round((1 - picture.opacity) * 100)}%</span>
+            <input
+              type="range"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={picture.opacity}
+              onChange={(e) => props.setOpacity(Number(e.target.value))}
+            />
+          </label>
+          <button type="button" disabled={props.pinning} onClick={props.onPin}>
+            {props.pinning ? 'Pinning: tap on the board…' : 'Line up with two places'}
+          </button>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={props.onFit}>
+              Fit to the board
+            </button>
+            <button type="button" className="ghost" onClick={props.onRemove}>
+              Remove picture
+            </button>
+          </div>
+        </>
+      )}
+      <p className="hint">
+        The picture stays in this browser: it is never uploaded or saved with the map. Trace only pictures you may
+        use, and draw the map in your own way; a map copied line for line from someone else&rsquo;s work is not yours
+        to share.
+      </p>
+    </div>
+  );
+}
+
 /* ---- Map tab: name, checks, files ---- */
 
 function MapTab(props: {
@@ -1106,8 +1446,55 @@ function MapTab(props: {
   check: ReturnType<typeof checkMap>;
   onNew: () => void;
   onClose: () => void;
+  serverId: string | null;
+  setServerId: (id: string | null) => void;
+  savedDoc: EditDoc | null;
+  setSavedDoc: (d: EditDoc | null) => void;
+  onPlay: (mapId: string) => void;
 }) {
-  const { doc, commit, check } = props;
+  const { doc, commit, check, serverId, savedDoc, setSavedDoc } = props;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const mine = serverId !== null && ownsMap(serverId);
+  const upToDate = mine && savedDoc === doc;
+
+  const save = async (): Promise<string | null> => {
+    setFailed(null);
+    setStatus(null);
+    setBusy('Saving…');
+    try {
+      const saved = await saveMap(doc, serverId);
+      props.setServerId(saved.id);
+      setSavedDoc(doc);
+      setStatus(saved.id === serverId ? 'Saved.' : 'Saved. Everyone on this server can now play it.');
+      return saved.id;
+    } catch (e) {
+      setFailed((e as Error).message);
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+  const play = async () => {
+    const id = upToDate ? serverId : await save();
+    if (id) props.onPlay(id);
+  };
+  const remove = async () => {
+    if (!serverId || !window.confirm('Delete this map from the server? Games already started on it carry on.')) return;
+    setFailed(null);
+    setBusy('Deleting…');
+    try {
+      await deleteMap(serverId);
+      props.setServerId(null);
+      setSavedDoc(null);
+      setStatus('Deleted from the server. Your draft is still here.');
+    } catch (e) {
+      setFailed((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
   const [name, setName] = useState(doc.name);
   useEffect(() => setName(doc.name), [doc.name]);
   const land = doc.mileposts.filter((m) => m.terrain !== 'water').length;
@@ -1156,13 +1543,47 @@ function MapTab(props: {
         </ul>
       )}
       {check.errors.length === 0 && <p className="hint">Ready to play.</p>}
-      <button type="button" onClick={download}>
+      <h3>On this server</h3>
+      <p className="hint">
+        {mine
+          ? upToDate
+            ? 'Saved; no changes since.'
+            : 'Saved here before. Save again to share your latest changes.'
+          : 'Save the map here to play it, and to let others play it too.'}
+      </p>
+      <div className="actions">
+        <button type="button" disabled={check.errors.length > 0 || busy !== null} onClick={() => void play()}>
+          {upToDate ? 'Play it' : 'Save and play'}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={check.errors.length > 0 || busy !== null || upToDate}
+          onClick={() => void save()}
+        >
+          {busy ?? (mine ? 'Save changes' : 'Save to this server')}
+        </button>
+      </div>
+      {status && <p className="hint" role="status">{status}</p>}
+      {failed && (
+        <p className="notice" role="alert">
+          {failed}
+        </p>
+      )}
+      <p className="hint">
+        Saved maps can be seen and played by everyone on this server. Only save maps you made yourself: do not trace
+        over maps you have no right to share.
+      </p>
+      {mine && (
+        <button type="button" className="ghost" disabled={busy !== null} onClick={() => void remove()}>
+          Delete from the server
+        </button>
+      )}
+      <h3>File</h3>
+      <button type="button" className="secondary" onClick={download}>
         Download map file
       </button>
-      <p className="hint">
-        Your work is kept in this browser as you go. Download the file to keep it safe or share it. Playing your own
-        maps on the server comes next.
-      </p>
+      <p className="hint">Your work is kept in this browser as you go. Download the file to keep a copy of your own.</p>
       <button type="button" className="secondary" onClick={props.onNew}>
         New map…
       </button>

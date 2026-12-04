@@ -14,8 +14,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Coord, GameState, MapFeatureKind, Milepost, PlayerId } from '@librerails/core';
-import { coordKey, sameCoord } from '@librerails/core';
+import type { Coord, DisasterKind, GameState, MapFeatureKind, Milepost, PlayerId } from '@librerails/core';
+import { coordKey, disasterArea, sameCoord } from '@librerails/core';
 import {
   BoardIndex,
   fitBoard,
@@ -53,6 +53,19 @@ export interface BoardProps {
   readonly selected?: Coord | null;
   /** In `edit` mode: a drag from a milepost paints across mileposts instead of panning. */
   readonly dragEdits?: boolean;
+  /** A picture laid over the terrain, to trace a map from (map editor). */
+  readonly underlay?: BoardUnderlay | null;
+  /** Points to mark with a cross, in world units (pins while lining up a picture). */
+  readonly marks?: readonly Point[];
+  /** When set, a tap anywhere reports its world point here instead of picking a milepost. */
+  readonly onWorldTap?: ((w: Point) => void) | null;
+}
+
+export interface BoardUnderlay {
+  readonly image: CanvasImageSource;
+  /** Picture pixels → world units, as a canvas transform. */
+  readonly m: readonly [number, number, number, number, number, number];
+  readonly opacity: number;
 }
 
 export interface BoardFocus {
@@ -73,8 +86,24 @@ const TERRAIN_FILL: Record<string, string> = {
   hill: '#4a4026',
   mountain: '#3d3d45',
   alpine: '#5e636d',
+  'hot-desert': '#a3843f',
+  'cold-desert': '#7c7864',
+  tundra: '#6f8c88',
   water: '#183a55',
 };
+
+/** Disaster areas on the board (see also --disaster colours in the stylesheet). */
+export const DISASTER_COLOR: Record<DisasterKind, string> = {
+  blizzard: '#dce8ff',
+  sandstorm: '#f0b74a',
+  flood: '#3d8bff',
+  derailment: '#ff8a3d',
+  strike: '#c77dff',
+  conflict: '#ff4a4a',
+};
+const DISASTER_TINT: Record<DisasterKind, string> = Object.fromEntries(
+  Object.entries(DISASTER_COLOR).map(([k, c]) => [k, `${c}55`]),
+) as Record<DisasterKind, string>;
 
 /** How each kind of map line is drawn: colour, width in screen px, dashes. */
 const FEATURE_STYLE: Record<MapFeatureKind, { color: string; width: number; dash?: number[]; under?: string }> = {
@@ -216,7 +245,20 @@ export function Board(props: BoardProps) {
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [cam, size, hover, game, props.plan, props.trackPreview, props.movePreview, props.highlight, props.selected, mode]);
+  }, [
+    cam,
+    size,
+    hover,
+    game,
+    props.plan,
+    props.trackPreview,
+    props.movePreview,
+    props.highlight,
+    props.selected,
+    props.underlay,
+    props.marks,
+    mode,
+  ]);
 
   /* ---- input ---- */
   const hitRadius = (pointerType: string, c: Camera): number => {
@@ -350,6 +392,11 @@ export function Board(props: BoardProps) {
     setCursor(spaceDown.current ? 'grab' : '');
     if (!g || g.moved || e.type === 'pointercancel') return;
     // A tap.
+    const onWorldTap = propsRef.current.onWorldTap;
+    if (onWorldTap) {
+      if (camRef.current) onWorldTap(screenToWorld(camRef.current, localPoint(e)));
+      return;
+    }
     if (g.pressed && propsRef.current.mode !== 'view') {
       const plan = propsRef.current.plan;
       propsRef.current.onPlanPoint(g.pressed.coord, plan.length === 0 ? 'start' : 'extend');
@@ -524,6 +571,25 @@ function draw(
     ctx.fill();
   }
 
+  // Disasters in force: their ground, washed in the disaster's colour.
+  for (const { disaster } of game.disasters ?? []) {
+    ctx.fillStyle = DISASTER_TINT[disaster.kind];
+    for (const m of disasterArea(game.board, disaster)) {
+      hexPath(ctx, toW(m.coord), HEX_SIZE * 0.97, layout === 'flat');
+      ctx.fill();
+    }
+  }
+
+  // A picture to trace, over the terrain and under everything else.
+  if (p.underlay) {
+    ctx.save();
+    ctx.globalAlpha = p.underlay.opacity;
+    ctx.transform(...p.underlay.m);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(p.underlay.image, 0, 0);
+    ctx.restore();
+  }
+
   // Coastlines, lakes, rivers and borders: lines in screen pixels, so they
   // stay visible when zoomed out and fine when zoomed in.
   const features = game.board.features ?? [];
@@ -614,8 +680,24 @@ function draw(
     const c = toW(m.coord);
     const isPlanEnd = p.plan.length > 0 && sameCoord(p.plan[p.plan.length - 1]!, m.coord);
     const isHover = hover !== null && sameCoord(hover, m.coord);
-    if (m.city) {
-      const r = m.city.size === 'major' ? 15 : m.city.size === 'medium' ? 12 : 10;
+    if (m.city?.size === 'major') {
+      // Major cities stand out: a red octagon with a light rim (gold when
+      // great), never smaller than about 20 screen pixels across.
+      const r = Math.max(19, px(10));
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i * Math.PI) / 4;
+        if (i === 0) ctx.moveTo(c.x + r * Math.cos(a), c.y + r * Math.sin(a));
+        else ctx.lineTo(c.x + r * Math.cos(a), c.y + r * Math.sin(a));
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#d7263d';
+      ctx.fill();
+      ctx.lineWidth = Math.max(m.city.great ? 4 : 2.5, px(m.city.great ? 2.5 : 1.5));
+      ctx.strokeStyle = m.city.great ? '#ffd166' : '#f2f4f7';
+      ctx.stroke();
+    } else if (m.city) {
+      const r = m.city.size === 'medium' ? 12 : 10;
       ctx.beginPath();
       ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
       ctx.fillStyle = '#d9dee5';
@@ -706,6 +788,20 @@ function draw(
     ctx.stroke();
   }
 
+  for (const [i, w] of (p.marks ?? []).entries()) {
+    const r = px(11);
+    ctx.beginPath();
+    ctx.moveTo(w.x - r, w.y);
+    ctx.lineTo(w.x + r, w.y);
+    ctx.moveTo(w.x, w.y - r);
+    ctx.lineTo(w.x, w.y + r);
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = px(5);
+    ctx.stroke();
+    ctx.strokeStyle = i % 2 === 0 ? '#ff5d8f' : '#4dffb8';
+    ctx.lineWidth = px(2);
+    ctx.stroke();
+  }
 }
 
 const SOURCE_COLOR = '255, 176, 32';

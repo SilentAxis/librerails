@@ -10,7 +10,7 @@
  * finders are only UX helpers that suggest a path; the engine judges it.
  */
 
-import { areAdjacent, bridgeCost, coordKey, neighbors, reduce, sameCoord, segmentKey } from '@librerails/core';
+import { areAdjacent, bridgeCost, coordKey, neighbors, reduce, sameCoord, segmentKey, terrainBuildCost } from '@librerails/core';
 import type { Action, Coord, GameState, PlayerId } from '@librerails/core';
 
 /* ------------------------------------------------------------------ */
@@ -123,7 +123,7 @@ export function previewMove(state: GameState, player: PlayerId, path: readonly C
 /** Estimated cost of building into a milepost, used only to rank routes. */
 function stepCost(state: GameState, c: Coord): number {
   const m = state.board.mileposts.find((x) => sameCoord(x.coord, c));
-  return m ? Math.max(1, state.ruleset.terrainCost[m.terrain]) : Infinity;
+  return m ? Math.max(1, terrainBuildCost(state.ruleset, m.terrain)) : Infinity;
 }
 
 /**

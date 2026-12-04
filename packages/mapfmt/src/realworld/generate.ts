@@ -12,6 +12,7 @@ import type { CitySize, Terrain } from '@librerails/core';
 import { LRMAP_FORMAT, LRMAP_VERSION, type LrFeature, type LrGeo, type LrMapFile, type LrMilepost } from '../lrmap.js';
 import { suggestGoods } from '../goods/suggest.js';
 import { PolygonSet, placesIn, type GeoBox, type GeoData, type Place } from './geodata.js';
+import { climateAt, type ClimateTerrain } from './climate.js';
 import type { ElevationSampler } from './elevation.js';
 import { azimuthalEqualArea, type Projection } from './projection.js';
 
@@ -38,6 +39,8 @@ export interface RealMapOptions {
   readonly elevation?: ElevationSampler;
   /** Draw state and province borders too (default true). */
   readonly stateBorders?: boolean;
+  /** Turn flat land in deserts and past the tree line into desert and tundra (default true). */
+  readonly climate?: boolean;
 }
 
 export interface RealMapResult {
@@ -149,6 +152,15 @@ export function classifyTerrain(samples: readonly number[], spacingKm = 50): Ter
   if (relief > 800 || (mean > 2500 && relief > 400)) return 'mountain';
   if (relief > 350 || mean > 2000) return 'hill';
   return 'plain';
+}
+
+/**
+ * Desert and tundra over the terrain from elevation: they cover plains and
+ * hills (much of the world's desert is broken, hilly ground); mountains and
+ * alpine peaks stay as they are.
+ */
+export function withClimate(terrain: Terrain, climate: ClimateTerrain | null): Terrain {
+  return climate && (terrain === 'plain' || terrain === 'hill') ? climate : terrain;
 }
 
 /** Offsets (in mileposts) at which to sample elevation inside one hex. */
@@ -294,6 +306,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
           }
           terrain = classifyTerrain(samples, s);
         }
+        if (opts.climate !== false) terrain = withClimate(terrain, climateAt(lat, lon));
       }
       cells.set(key(aq, ar), { q: aq, r: ar, terrain });
     }

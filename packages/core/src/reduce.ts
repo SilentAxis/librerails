@@ -2,10 +2,11 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import type { Action } from './actions.js';
-import type { Coord, GameState, Milepost, Player, PlayerId, TrackSegment, TurnState } from './types.js';
+import type { Coord, DemandCard, GameState, Milepost, Player, PlayerId, TrackSegment, TurnState } from './types.js';
 import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid.js';
 import { buildCostInto, isTrainUpgrade, trainUpgradeCost, turnPhases } from './ruleset.js';
 import { bridgeCost } from './crossings.js';
+import { buildBlocked, cargoBlocked, drawContract, entryBlocked, onTurnStart, stepCost } from './disasters.js';
 
 export type ReduceResult =
   | { readonly ok: true; readonly state: GameState }
@@ -160,7 +161,7 @@ function advanceTurn(state: GameState): GameState {
   }
   const round = roundOf(s.turn);
   const seq = seqOf(s) + 1;
-  if (seq < s.players.length) return { ...s, turn: startTurn(s, round, seq) };
+  if (seq < s.players.length) return onTurnStart({ ...s, turn: startTurn(s, round, seq) });
 
   // The round is over: settle any finish, then open the next round.
   const finishers = s.finishers ?? [];
@@ -171,7 +172,7 @@ function advanceTurn(state: GameState): GameState {
     if (leaders.length === 1) return { ...s, winner: leaders[0]!, finishers: [] };
     s = { ...s, finishers: [], wealthGoalRaise: (s.wealthGoalRaise ?? 0) + (s.ruleset.winTieRaise ?? 0) };
   }
-  return { ...s, turn: startTurn(s, round + 1, 0) };
+  return onTurnStart({ ...s, turn: startTurn(s, round + 1, 0) });
 }
 
 /* ------------------------------------------------------------------ */
@@ -244,6 +245,8 @@ function buildTrack(
   if (state.track.some((s) => segmentKey(s.a, s.b) === key)) {
     return err('that segment is already built');
   }
+  const blocked = buildBlocked(state, action.a, action.b);
+  if (blocked) return err(blocked);
 
   const rules = state.ruleset;
   const nodes = playerNodeKeys(state, actor.id);
@@ -360,6 +363,7 @@ function moveTrain(
 ): ReduceResult {
   if (state.turn.phase !== 'move') return err('not the move phase');
   if (action.path.length === 0) return err('empty move path');
+  if (state.turn.noMove) return err('your train was derailed and misses this move');
   for (const c of action.path) {
     if (!milepostAt(state.board, c)) return err('the move path leaves the board');
   }
@@ -373,6 +377,8 @@ function moveTrain(
   if (pos === null) {
     // Placing the train: it must start at a city; placement is free.
     if (!milepostAt(state.board, first)?.city) return err('a train must start at a city');
+    const closed = entryBlocked(state, first);
+    if (closed) return err(closed);
     pos = first;
   } else {
     if (!sameCoord(pos, first)) return err("the move must start at the train's current position");
@@ -402,9 +408,11 @@ function moveTrain(
     if (rules.reverseOnlyAtCity && prev && sameCoord(prev, next) && !milepostAt(state.board, pos)?.city) {
       return err('a train can only reverse at a city');
     }
+    const closed = entryBlocked(state, next);
+    if (closed) return err(closed);
     prev = pos;
     pos = next;
-    steps++;
+    steps += stepCost(state, next);
   }
 
   if (state.turn.movedThisTurn + steps > tier.speed) {
@@ -412,7 +420,7 @@ function moveTrain(
   }
 
   const dest = pos;
-  const facing = steps > 0 ? prev : actor.train.at === null ? null : (actor.train.from ?? null);
+  const facing = action.path.length > 1 ? prev : actor.train.at === null ? null : (actor.train.from ?? null);
   const players = state.players.map((p) => {
     if (p.id === actor.id) return { ...p, cash, train: { ...p.train, at: dest, from: facing } };
     const got = paid.get(p.id);
@@ -460,6 +468,8 @@ function loadCargo(
   if (!at) return err('your train is not on the board');
   const mp = milepostAt(state.board, at);
   if (!mp?.city) return err('you can only load at a city');
+  const struck = cargoBlocked(state, at);
+  if (struck) return err(struck);
   if (!mp.city.produces.includes(action.commodity)) {
     return err(`${mp.city.name} does not produce ${action.commodity}`);
   }
@@ -484,6 +494,8 @@ function unloadCargo(
   if (!at) return err('your train is not on the board');
   const mp = milepostAt(state.board, at);
   if (!mp?.city) return err('you can only deliver at a city');
+  const struck = cargoBlocked(state, at);
+  if (struck) return err(struck);
 
   const loadIdx = actor.train.load.indexOf(action.commodity);
   if (loadIdx < 0) return err(`your train is not carrying ${action.commodity}`);
@@ -501,20 +513,20 @@ function unloadCargo(
   newLoad.splice(loadIdx, 1);
 
   // The used card goes to the bottom of the deck, standing in for the
-  // discard pile that is shuffled back in when the deck runs out.
-  const drawn = state.demandDeck[0];
-  const newDeck = [...(drawn ? state.demandDeck.slice(1) : state.demandDeck), card];
-  const newHand = actor.hand.filter((c) => c.id !== card.id);
-  if (drawn) newHand.push(drawn);
-
-  const players = updatePlayer(state.players, actor.id, (p) => ({
+  // discard pile that is shuffled back in when the deck runs out. A
+  // disaster drawn on the way strikes (and may derail this very train).
+  const paid = updatePlayer(state.players, actor.id, (p) => ({
     ...p,
     cash: p.cash + offer.payout,
-    hand: newHand,
+    hand: p.hand.filter((c) => c.id !== card.id),
     train: { ...p.train, load: newLoad },
   }));
+  const drawn = drawContract({ ...state, players: paid, demandDeck: [...state.demandDeck, card] }, actor.id);
+  const players = drawn.card
+    ? updatePlayer(drawn.state.players, actor.id, (p) => ({ ...p, hand: [...p.hand, drawn.card!] }))
+    : drawn.state.players;
 
-  return ok(withWinner({ ...state, players, demandDeck: newDeck }));
+  return ok(withWinner({ ...drawn.state, players }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -532,8 +544,18 @@ function endPhase(state: GameState): ReduceResult {
 function discardHand(state: GameState, actor: Player): ReduceResult {
   if (!state.ruleset.discardHand) return err('these rules do not allow discarding your hand');
   if (state.turn.acted) return err('you can only discard your hand instead of taking your turn');
-  const deck = [...state.demandDeck, ...actor.hand];
-  const hand = deck.slice(0, state.ruleset.handSize);
-  const players = updatePlayer(state.players, actor.id, (p) => ({ ...p, hand }));
-  return ok(advanceTurn({ ...state, players, demandDeck: deck.slice(hand.length) }));
+  let s: GameState = {
+    ...state,
+    players: updatePlayer(state.players, actor.id, (p) => ({ ...p, hand: [] })),
+    demandDeck: [...state.demandDeck, ...actor.hand],
+  };
+  const hand: DemandCard[] = [];
+  while (hand.length < state.ruleset.handSize) {
+    const drawn = drawContract(s, actor.id);
+    s = drawn.state;
+    if (!drawn.card) break;
+    hand.push(drawn.card);
+  }
+  const players = updatePlayer(s.players, actor.id, (p) => ({ ...p, hand }));
+  return ok(advanceTurn({ ...s, players }));
 }

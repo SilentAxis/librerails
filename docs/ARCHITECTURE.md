@@ -86,6 +86,15 @@ for *what the game is*; everything else is transport and presentation.
   state, and the accepted-action log) is written to `DATA_DIR/<ROOM>.json`
   (write-then-rename) and restored on startup.
 - HTTP: `/healthz`, `/api/maps`, `/api/rooms/<ROOM>`.
+- Saved maps: `POST /api/maps` with `{map, author}` saves a map made in the
+  editor and answers with its id and a key; `PUT` and `DELETE
+  /api/maps/<id>` with `Authorization: Bearer <key>` change or remove it, and
+  `GET /api/maps/<id>` hands a built-in or saved map to the editor (imported
+  maps are never handed out). Maps live in `DATA_DIR/maps/` as
+  `<id>.lrmap.json` beside `<id>.meta.json` (author, dates, and a hash of the
+  key). There are no accounts: the key, kept in the maker's browser, is the
+  proof. Uploads are checked like any map, limited in size and count, and
+  saves are rate-limited per address.
 
 ## Why web + container
 

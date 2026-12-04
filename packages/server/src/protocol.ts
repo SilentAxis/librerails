@@ -19,7 +19,7 @@ export const PROTOCOL_VERSION = 1;
 
 export type ClientMessage =
   /** Create a new room in the lobby state. Does not join it. */
-  | { readonly type: 'CreateRoom'; readonly mapId: string; readonly rulesetId?: string }
+  | { readonly type: 'CreateRoom'; readonly mapId: string; readonly rulesetId?: string; readonly disasters?: boolean }
   /**
    * Take a new seat (`name`), or reclaim an existing seat after a disconnect
    * (`token`). One connection may hold several seats in the same room: that is
@@ -74,6 +74,8 @@ export interface RoomView {
   readonly mapId: string;
   /** Which rules version the room plays. */
   readonly rulesetId: string;
+  /** Disaster cards are shuffled into the deck. */
+  readonly disasters: boolean;
   readonly status: RoomStatus;
   readonly host: string | null;
   readonly seats: readonly SeatView[];
@@ -138,9 +140,15 @@ export function parseClientMessage(raw: string): Parsed {
     case 'CreateRoom':
       if (!str(v.mapId, LIMITS.idLength)) return bad('mapId');
       if (v.rulesetId !== undefined && !str(v.rulesetId, LIMITS.idLength)) return bad('rulesetId');
+      if (v.disasters !== undefined && typeof v.disasters !== 'boolean') return bad('disasters');
       return {
         ok: true,
-        msg: { type: 'CreateRoom', mapId: v.mapId, ...(typeof v.rulesetId === 'string' ? { rulesetId: v.rulesetId } : {}) },
+        msg: {
+          type: 'CreateRoom',
+          mapId: v.mapId,
+          ...(typeof v.rulesetId === 'string' ? { rulesetId: v.rulesetId } : {}),
+          ...(typeof v.disasters === 'boolean' ? { disasters: v.disasters } : {}),
+        },
       };
 
     case 'JoinRoom': {

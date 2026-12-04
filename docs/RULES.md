@@ -41,8 +41,8 @@ player has already built to. Each segment costs the milepost it is built to:
 
 | building to | cost |
 | --- | --- |
-| clear milepost | $1 |
-| mountain | $2 |
+| clear milepost, hot or cold desert | $1 |
+| mountain, tundra | $2 |
 | small or medium city | $3 |
 | major city | $5 |
 | across a river | +$2 |
@@ -66,11 +66,37 @@ at least $250 cash has finished. The round is played out so everyone has the
 same number of turns; then the finisher with the most cash wins. If finishers
 tie on cash, the goal rises by $50 and play continues.
 
-**Not yet implemented.** Random events (floods, derailments, strikes and the
-like) and the edition's optional variants other than fast trains; a city's
+**Not yet implemented.** The edition's optional variants other than fast
+trains; a city's
 multi-milepost "belt" area; lake-channel crossings (the importer does not
 find them yet); and the rule that track may never cut a player off from a
 city it has the right to enter.
+
+## Disasters
+
+Every rule version can play with disasters; the host chooses when creating
+the room (on by default). The set is LibreRails' own.
+
+Disaster cards are shuffled into the contract deck, about one card in ten.
+They are never dealt at the start. When a player draws one (after a
+delivery, or when trading in their hand), it strikes at once, goes to the
+bottom of the deck, and the player draws again until they get a contract.
+
+Each card names a city and strikes the mileposts within a few steps of it.
+It lasts until the turn of the player who drew it comes round again:
+
+| disaster | what it does |
+| --- | --- |
+| Blizzard | No track may be built on tundra, mountain or alpine ground in the area; a train going into such a milepost uses two of its moves. |
+| Sandstorm | No track may be built in hot or cold desert in the area, and no train may go into it. |
+| Flood | Bridges (segments crossing a river) in the area are washed away; no bridge may be built there. |
+| Derailment | Every train in the area loses a load and misses its owner's next move. |
+| Strike | No goods are loaded or delivered at cities in the area. |
+| Fighting | Bridges in the area are blown up and trains there derail; no train may go into the area and no track may be built in it. |
+
+Destroyed track is gone: its owner may build it again once the disaster is
+over. A map only gets the disasters that fit it: blizzards near snowy
+ground, sandstorms near desert, floods near bridges.
 
 ## House rules
 
@@ -86,8 +112,8 @@ first player to connect the map's great cities and reach the wealth goal wins.
 
 - The map is a grid of **mileposts** (nodes). Adjacent mileposts can be joined by
   a **track segment**.
-- Each milepost has a **terrain**: plain, forest, hill, mountain, alpine, or
-  water. Terrain sets the **cost to build** a segment reaching it.
+- Each milepost has a **terrain**: plain, forest, hill, mountain, alpine, hot
+  desert, cold desert, tundra, or water. Terrain sets the **cost to build** a segment reaching it.
 - Some mileposts are **cities**, classified as *small*, *medium*, or *major*.
   Cities **produce** zero or more commodities and are where deliveries are made.
 - A subset of major cities are the map's **great cities** used in the win

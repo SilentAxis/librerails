@@ -97,7 +97,17 @@ export interface LrFeature {
 
 const FEATURE_KINDS: readonly MapFeatureKind[] = ['coast', 'lake', 'river', 'border'];
 
-const TERRAINS: readonly Terrain[] = ['plain', 'forest', 'hill', 'mountain', 'alpine', 'water'];
+export const TERRAINS: readonly Terrain[] = [
+  'plain',
+  'forest',
+  'hill',
+  'mountain',
+  'alpine',
+  'hot-desert',
+  'cold-desert',
+  'tundra',
+  'water',
+];
 const CITY_SIZES: readonly CitySize[] = ['small', 'medium', 'major'];
 
 function fail(msg: string): never {

@@ -20,8 +20,8 @@ export function App() {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
-  const openEditor = (on: boolean) => {
-    history.pushState(null, '', on ? EDITOR_PATH : '/');
+  const openEditor = (on: boolean, playMap?: string) => {
+    history.pushState(null, '', on ? EDITOR_PATH : playMap ? `/?map=${encodeURIComponent(playMap)}` : '/');
     setEditing(on);
   };
 
@@ -32,7 +32,7 @@ export function App() {
   if (!conn.roomId && editing) {
     body = (
       <Suspense fallback={<main className="screen muted">Loading the map editor…</main>}>
-        <MapEditor onClose={() => openEditor(false)} />
+        <MapEditor onClose={() => openEditor(false)} onPlay={(id) => openEditor(false, id)} />
       </Suspense>
     );
   } else if (!conn.roomId) body = <Home conn={conn} onMakeMap={() => openEditor(true)} />;

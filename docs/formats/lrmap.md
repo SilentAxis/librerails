@@ -24,7 +24,7 @@ file's `license` says otherwise.
 
 `{ "q": 0, "r": 0, "terrain": "plain", "city": { … } }`: axial grid
 coordinates, a terrain (`plain`, `forest`, `hill`, `mountain`, `alpine`,
-`water`) and, for a city, `name`, `size` (`small`, `medium`, `major`),
+`hot-desert`, `cold-desert`, `tundra`, `water`) and, for a city, `name`, `size` (`small`, `medium`, `major`),
 `produces` (a list of goods) and `great` (counts toward the win). A city
 bigger than one milepost repeats the same name on each of its mileposts.
 

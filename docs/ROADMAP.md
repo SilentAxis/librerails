@@ -81,7 +81,20 @@ with tests.
   undo and redo; drafts are kept in the browser, maps download as `.lrmap`.
   Major cities go on the biggest landmass, and the editor refuses a map whose
   great cities cannot all be joined (no ferries yet).
-- Next: trace over a picture of a map; save maps on the server and play them.
+- ✅ Trace over a picture in the editor: pin two places on it to where they
+  are on the board and it is moved, turned and sized to match; the picture
+  stays in the browser.
+- ✅ Disasters: blizzards, sandstorms, floods, derailments, strikes and
+  fighting, as cards in the contract deck, fitted to each map; on by default,
+  the host can turn them off.
+- ✅ Major cities drawn as red octagons, to stand out.
+- ✅ More terrain: hot desert, cold desert and tundra. Real-region maps get
+  them from our own table of the world's deserts and the Arctic tree line;
+  the editor can paint them anywhere. Classic rules price deserts like clear
+  ground and tundra like a mountain.
+- ✅ Save maps on the server and play them: no accounts, a key kept in the
+  maker's browser lets them change or delete a map; saved maps show in the
+  lobby as made by players, and open in the editor (other people's as a copy).
 - Still to do: several original, CC-BY-SA maps; difficulty levels; letting the
   host hand a seat whose player has gone offline to the computer; spectating;
   match history; accessibility pass; i18n.

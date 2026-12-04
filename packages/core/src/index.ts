@@ -11,3 +11,4 @@ export * from './game.js';
 export * from './demand.js';
 export * from './ai.js';
 export * from './crossings.js';
+export * from './disasters.js';
