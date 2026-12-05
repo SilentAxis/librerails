@@ -53,6 +53,23 @@ export interface RealMapOptions {
    * rivers, the plain `geo.rivers` are drawn.
    */
   readonly riverRank?: number;
+  /**
+   * Cut the map to these outlines (picked countries or states): land outside
+   * them gets no mileposts and no cities. Water is kept, so the sea and lakes
+   * around stay paintable in the editor.
+   */
+  readonly within?: Outlines;
+  /**
+   * The neighbouring outlines that were not picked: a coastal milepost just
+   * off a picked outline is kept unless it is in one of these.
+   */
+  readonly without?: Outlines;
+}
+
+/** Packed polygons at a scale, as in `GeoData`. */
+export interface Outlines {
+  readonly scale: number;
+  readonly polys: readonly (readonly (readonly number[])[])[];
 }
 
 export type Relief = 'real' | 'local';
@@ -315,6 +332,27 @@ export function riversFor(geo: GeoData, rank: number | undefined): readonly (rea
   return d.rivers.filter((_, i) => (d.ranks[i] ?? 0) <= rank);
 }
 
+/**
+ * Roughly what share of a box's grid stays on a map cut to `within`: water,
+ * and land inside the outlines (sampled on a coarse grid). 1 when not cut.
+ */
+export function keptShare(geo: GeoData, box: GeoBox, within?: Outlines): number {
+  if (!within) return 1;
+  const land = new PolygonSet(geo.land, geo.scale, box);
+  const lakes = new PolygonSet(geo.lakes, geo.scale, box);
+  const inside = new PolygonSet(within.polys, within.scale, box);
+  const N = 40;
+  let kept = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const lat = box.south + ((i + 0.5) / N) * (box.north - box.south);
+      const lon = box.west + ((j + 0.5) / N) * (box.east - box.west);
+      if (!land.contains(lat, lon) || lakes.contains(lat, lon) || inside.contains(lat, lon)) kept++;
+    }
+  }
+  return Math.max(0.05, kept / (N * N));
+}
+
 /* ---------------- the generator ---------------- */
 
 export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResult {
@@ -372,12 +410,33 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   }
   const cells = new Map<string, Cell>();
   const key = (q: number, r: number) => `${q},${r}`;
+  const inside = opts.within ? new PolygonSet(opts.within.polys, opts.within.scale, pad) : null;
+  const outside = opts.without ? new PolygonSet(opts.without.polys, opts.without.scale, pad) : null;
+  /** Is a milepost's land in the picked outlines? Outlines and coastline differ a little, so look around it too. */
+  const picked = (q: number, r: number): boolean => {
+    if (!inside) return true;
+    const { lat, lon } = grid.toLatLon(q, r);
+    if (inside.contains(lat, lon)) return true;
+    if (outside?.contains(lat, lon)) return false;
+    const c = grid.toKm(q, r);
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i;
+      const p = proj.inverse(c.x + 0.5 * s * Math.cos(a), c.y + 0.5 * s * Math.sin(a));
+      if (inside.contains(p.lat, p.lon)) return true;
+    }
+    return false;
+  };
+  let cut = 0;
   for (const row of rows) {
     for (let q = row.q0; q <= row.q1; q++) {
       const aq = q + shiftQ;
       const ar = row.r + shiftR;
       const { lat, lon } = grid.toLatLon(aq, ar);
       const isLand = land.contains(lat, lon) && !lakes.contains(lat, lon);
+      if (isLand && !picked(aq, ar)) {
+        cut++;
+        continue;
+      }
       let ground: Ground | undefined;
       if (isLand && opts.elevation) {
         const samples: number[] = [];
@@ -391,6 +450,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
       }
       cells.set(key(aq, ar), { q: aq, r: ar, terrain: isLand ? 'plain' : 'water', ground });
     }
+  }
+  if (inside && ![...cells.values()].some((c) => c.terrain !== 'water')) {
+    throw new Error('none of the picked regions is inside the box');
   }
   // Terrain, once all the land's ground is known (local relief needs all of it).
   const grounds = [...cells.values()].flatMap((c) => (c.ground ? [c.ground.relief] : []));
@@ -465,6 +527,8 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   };
   for (const pl of placesIn(geo, box)) {
     if (full()) break;
+    // Places in a neighbour that was not picked stay off the map.
+    if (inside && !inside.contains(pl.lat, pl.lon) && (outside?.contains(pl.lat, pl.lon) ?? true)) continue;
     const cell = nearestLand(pl);
     if (!cell) continue;
     const size = sizeFor(landmass.get(key(cell.q, cell.r)) === mainland);
@@ -512,6 +576,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   }
   if (specks > 0) warnings.push(`${specks} milepost(s) of tiny islands left as water`);
   if (!opts.elevation) warnings.push('no elevation data: all land is plain');
+  if (cut > 0) warnings.push(`${cut} milepost(s) of land outside the picked regions left off`);
 
   // Map lines, cut to the board (plus half a milepost).
   const inBoard = (x: number, y: number) =>

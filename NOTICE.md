@@ -17,7 +17,8 @@ otherwise; see [`docs/LICENSING.md`](docs/LICENSING.md).
   rivers, borders and populated places, packed into
   `packages/web/public/geo/world.json` (and the detailed rivers, including the
   North America, Europe and Australia supplements, into `packages/web/public/geo/rivers.json`)
-  by `scripts/pack-natural-earth.py`.
+  by `scripts/pack-natural-earth.py`; country and state or province outlines
+  into `packages/web/public/geo/regions.json` the same way.
 - **Terrain Tiles on AWS** (open data): the map editor fetches elevation tiles
   while it lays out a board; none are bundled. Their sources include SRTM,
   GMTED2010 and ETOPO1; maps made from them carry that credit.

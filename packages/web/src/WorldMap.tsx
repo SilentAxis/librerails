@@ -3,12 +3,13 @@
 
 /**
  * A plain world map (Natural Earth coastlines, lakes and borders) to pick a
- * region on: drag to draw a box; right-drag, space+drag, scroll or the "Move"
- * tool to move around; wheel or pinch to zoom.
+ * region on: drag to draw a box, or with the "Pick" tool tap countries or
+ * states; right-drag, space+drag, scroll or the "Move" tool to move around;
+ * wheel or pinch to zoom.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { GeoBox, GeoData } from '@librerails/mapfmt';
+import type { GeoBox, GeoData, RegionPick } from '@librerails/mapfmt';
 import { readWheel } from './geometry';
 
 interface View {
@@ -19,7 +20,7 @@ interface View {
   readonly k: number;
 }
 
-export type WorldTool = 'draw' | 'move';
+export type WorldTool = 'draw' | 'move' | 'pick';
 
 interface Props {
   readonly geo: GeoData;
@@ -28,6 +29,10 @@ interface Props {
   readonly tool: WorldTool;
   /** Bump to fly the view to the current box. */
   readonly flyKey?: number;
+  /** Picked countries or states, shaded. */
+  readonly picks?: readonly RegionPick[];
+  /** With the "pick" tool: a tap at a place. */
+  readonly onPick?: (at: { lat: number; lon: number }) => void;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -65,15 +70,33 @@ function buildPaths(geo: GeoData) {
   };
 }
 
-export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
+function pickPath(picks: readonly RegionPick[]): Path2D {
+  const p = new Path2D();
+  for (const { region, parts } of picks) {
+    for (const i of parts) {
+      for (const r of region.polys[i] ?? []) {
+        for (let j = 0; j + 1 < r.length; j += 2) {
+          if (j === 0) p.moveTo(r[j]!, r[j + 1]!);
+          else p.lineTo(r[j]!, r[j + 1]!);
+        }
+        p.closePath();
+      }
+    }
+  }
+  return p;
+}
+
+export function WorldMap({ geo, box, onBox, tool, flyKey, picks = [], onPick }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ lon: 0, lat: 20, k: 2 });
   const [draft, setDraft] = useState<GeoBox | null>(null);
   const paths = useMemo(() => buildPaths(geo), [geo]);
+  const picked = useMemo(() => pickPath(picks), [picks]);
   const drag = useRef<{ kind: 'pan' | 'box'; x: number; y: number; lon: number; lat: number } | null>(null);
   const space = useRef(false);
+  const tap = useRef<{ x: number; y: number; lon: number; lat: number } | null>(null);
   const lastTouchpad = useRef(0);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -147,6 +170,14 @@ export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
     ctx.strokeStyle = 'rgba(230, 237, 243, 0.45)';
     ctx.lineWidth = px * 1.2;
     ctx.stroke(paths.borders);
+    if (picks.length > 0) {
+      // Picked outlines share the packed scale of the world map.
+      ctx.fillStyle = 'rgba(255, 196, 61, 0.28)';
+      ctx.fill(picked, 'evenodd');
+      ctx.strokeStyle = '#ffc43d';
+      ctx.lineWidth = px * 1.6;
+      ctx.stroke(picked);
+    }
 
     // Back to screen space for cities and the box.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -187,7 +218,7 @@ export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
       ctx.setLineDash([]);
     }
-  }, [view, size, paths, geo, box, draft]);
+  }, [view, size, paths, geo, box, draft, picks, picked]);
 
   // Wheel: zoom at the cursor; a touchpad's two-finger scroll moves the map.
   useEffect(() => {
@@ -239,14 +270,17 @@ export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     canvas.current?.setPointerCapture(e.pointerId);
     const p = local(e);
-    const pan = tool === 'move' || e.button === 1 || e.button === 2 || space.current;
+    // Picking pans when dragged, and picks on a tap.
+    const pan = tool === 'move' || tool === 'pick' || e.button === 1 || e.button === 2 || space.current;
     const g = toGeo(p.x, p.y);
     drag.current = { kind: pan ? 'pan' : 'box', x: p.x, y: p.y, lon: g.lon, lat: g.lat };
+    tap.current = tool === 'pick' && e.button === 0 && !space.current ? { x: p.x, y: p.y, lon: g.lon, lat: g.lat } : null;
   };
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
     if (!d) return;
     const p = local(e);
+    if (tap.current && Math.hypot(p.x - tap.current.x, p.y - tap.current.y) > 6) tap.current = null;
     if (d.kind === 'pan') {
       const dx = p.x - d.x;
       const dy = p.y - d.y;
@@ -265,6 +299,9 @@ export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
   };
   const onUp = () => {
     drag.current = null;
+    const t = tap.current;
+    tap.current = null;
+    if (t && onPick) onPick({ lat: t.lat, lon: t.lon });
     if (draft && draft.east - draft.west > 0.2 && draft.north - draft.south > 0.2) {
       const r = (v: number) => Math.round(v * 100) / 100;
       onBox({ south: r(draft.south), west: r(draft.west), north: r(draft.north), east: r(draft.east) });
@@ -278,7 +315,7 @@ export function WorldMap({ geo, box, onBox, tool, flyKey }: Props) {
     <div className="board world-map" ref={wrap}>
       <canvas
         ref={canvas}
-        style={{ width: size.w, height: size.h, cursor: tool === 'move' ? 'grab' : 'crosshair' }}
+        style={{ width: size.w, height: size.h, cursor: tool === 'move' ? 'grab' : tool === 'pick' ? 'pointer' : 'crosshair' }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
