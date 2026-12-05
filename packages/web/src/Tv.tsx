@@ -311,6 +311,9 @@ function TvGame({ conn, game }: { conn: GameConnection; game: GameState }) {
         {winner && (
           <div className="tv-winner" role="status">
             <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            <button type="button" className="secondary tv-exit" onClick={conn.leaveRoom}>
+              Exit game
+            </button>
           </div>
         )}
       </div>
@@ -352,7 +355,13 @@ function TvGame({ conn, game }: { conn: GameConnection; game: GameState }) {
             <div>
               <div className="muted">Room</div>
               <div className="tv-code-small">{conn.roomId}</div>
-              <FullScreenButton />
+              <div className="tv-corner-buttons">
+                <FullScreenButton />
+                {/* Only this screen stops showing the game: the phones play on. */}
+                <button type="button" className="ghost tv-exit" onClick={conn.leaveRoom}>
+                  Exit game
+                </button>
+              </div>
             </div>
           </div>
         )}
