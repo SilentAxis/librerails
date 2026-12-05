@@ -51,6 +51,10 @@ with tests.
   from a Mac (as a separate display) or an iPad; a smart TV's own browser, a
   laptop on HDMI or a casting stick work the same way. A native tvOS app is
   not planned (see Later).
+- ✅ `/tv?new` starts a room as soon as the page opens (optional `map=`,
+  `rules=`, `disasters=off`), for screens nobody clicks on: e.g. a browser
+  added to Steam as a non-Steam game with `--kiosk --app=…/tv?new` and
+  streamed to an Apple TV with the Steam Link app.
 - Still to do: turn timer (needs server support), animations, keyboard-only
   board navigation.
 
