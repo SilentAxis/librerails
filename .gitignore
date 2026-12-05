@@ -23,6 +23,10 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 
+# Downloaded article text cached by scripts/fetch-place-goods.py
+.cache/
+__pycache__/
+
 # Logs
 *.log
 npm-debug.log*

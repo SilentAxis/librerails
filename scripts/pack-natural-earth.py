@@ -28,6 +28,9 @@ rivers.json and regions.json are written beside world.json. Each river line keep
 Earth's scale rank (0 for the biggest rivers, up to 12 for the small ones in
 the regional files), so the editor can choose how many to draw.
 
+Places get the goods in scripts/data/place-goods.json (made by
+scripts/fetch-place-goods.py from Wikipedia) when it is there.
+
 Coordinates are rounded to 0.01 degree (about 1 km) and stored as integers.
 """
 import json
@@ -71,6 +74,13 @@ for f in load('ne_10m_populated_places_simple'):
     pop = max(p.get('pop_max') or 0, p.get('pop_min') or 0)
     places.append([p['name'], round(p['latitude'], 3), round(p['longitude'], 3), int(pop), p.get('adm0name') or '', p.get('adm1name') or ''])
 places.sort(key=lambda x: -x[3])
+# What places produce, read from Wikipedia by scripts/fetch-place-goods.py.
+goods_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'place-goods.json')
+if os.path.exists(goods_file):
+    goods = json.load(open(goods_file, encoding='utf8'))
+    for pl in places:
+        g = goods.get(f'{pl[0]}|{pl[4]}|{pl[5]}')
+        if g: pl.append(g)
 doc = {
     'source': 'Natural Earth (public domain), naturalearthdata.com; packed by LibreRails',
     'scale': Q,

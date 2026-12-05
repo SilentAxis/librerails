@@ -52,7 +52,10 @@ Earth for coastlines, rivers, borders and city locations, and open elevation
 tiles for terrain. It does not use Google Maps or any other source whose terms
 forbid copying their map data. The choice of cities, goods and contracts on a
 map made with it is the map maker's own, and the regional goods table it
-suggests from is our own writing.
+suggests from is our own writing. What a particular town produces is also
+read from its Wikipedia article's Economy section (CC BY-SA): we keep only the
+names of the goods it mentions, as facts, never the article's text, and credit
+Wikipedia on every map made this way.
 
 The editor can also lay **a picture** under the board to trace over. The
 picture stays in the maker's browser: it is never uploaded, saved with the map

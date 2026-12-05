@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseLrMap } from '../lrmap.js';
 import { decodeTerrarium, loadElevation, tilesFor, tileXY, zoomFor } from './elevation.js';
 import type { GeoData } from './geodata.js';
-import { PolygonSet } from './geodata.js';
+import { goodsNear, PolygonSet } from './geodata.js';
 import {
   checkBox,
   classifyTerrain,
@@ -175,6 +175,18 @@ describe('generateRealMap', () => {
     // 5°N 6°W lies in the Gold Coast area of the regional table.
     expect(byName.get('Big')!.city!.produces).toEqual(['Cocoa', 'Gold']);
     expect(stats.cities).toEqual({ major: 1, medium: 1, small: 2 });
+  });
+
+  it('gives a city the goods its own article names first, then its area’s', () => {
+    const own: GeoData = {
+      ...geo,
+      places: geo.places.map((p) => (p[0] === 'Big' && p[5] === 'West' ? [...p.slice(0, 6), ['Steel']] : p)) as GeoData['places'],
+    };
+    const { map } = generateRealMap(own, { ...opts, cities: { major: 1, medium: 1, small: 2 } });
+    const big = map.mileposts.find((m) => m.city?.name === 'Big')!;
+    expect(big.city!.produces).toEqual(['Steel', 'Cocoa']);
+    expect(goodsNear(own, 5.1, -6, 30)).toEqual(['Steel']);
+    expect(goodsNear(own, 5, 0, 30)).toEqual([]);
   });
 
   it('puts major cities only on the biggest landmass', () => {

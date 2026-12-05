@@ -4,7 +4,14 @@
 import { describe, expect, it } from 'vitest';
 import { GOODS, goodsInfo } from './catalog.js';
 import { PRODUCING_AREAS } from './regions.js';
-import { areasAround, distanceKm, suggestGoods } from './suggest.js';
+import { areasAround, distanceKm, mergeGoods, suggestGoods } from './suggest.js';
+
+describe('merging suggestions', () => {
+  it('keeps the first list first, without repeats, up to the limit', () => {
+    expect(mergeGoods(['Nickel', 'Copper'], ['Copper', 'Timber', 'Gold'], 3)).toEqual(['Nickel', 'Copper', 'Timber']);
+    expect(mergeGoods([], ['Wheat'], 2)).toEqual(['Wheat']);
+  });
+});
 
 describe('the regional goods table', () => {
   it('only uses goods from the catalogue, with sane places', () => {

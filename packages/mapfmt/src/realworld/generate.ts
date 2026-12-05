@@ -4,13 +4,13 @@
 /**
  * Build a board of a real region: a hex grid laid over an equal-area
  * projection, land and water from coastlines and lakes, terrain from
- * elevation, cities from populated places (with goods from the regional
- * table), and coastlines, lake shores, rivers and borders as map lines.
+ * elevation, cities from populated places (with goods from their Wikipedia
+ * articles and the regional table), and coastlines, lake shores, rivers and borders as map lines.
  */
 
 import { coordKey, neighbors, segmentKey, type CitySize, type Coord, type Terrain, type TrackLink } from '@librerails/core';
 import { LRMAP_FORMAT, LRMAP_VERSION, type LrFeature, type LrGeo, type LrMapFile, type LrMilepost } from '../lrmap.js';
-import { suggestGoods } from '../goods/suggest.js';
+import { mergeGoods, suggestGoods } from '../goods/suggest.js';
 import { PolygonSet, placesIn, type GeoBox, type GeoData, type Place } from './geodata.js';
 import { climateAt, type ClimateTerrain } from './climate.js';
 import type { ElevationSampler } from './elevation.js';
@@ -570,7 +570,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     if (names.has(name)) name = pl.state ? `${base} (${pl.state})` : `${base} (${pl.country})`;
     if (names.has(name)) continue;
     names.add(name);
-    const produces = suggestGoods(pl.lat, pl.lon, GOODS_PER_CITY[size]);
+    // What its Wikipedia article says it makes first, then what its area is known for.
+    const n = GOODS_PER_CITY[size];
+    const produces = mergeGoods(pl.goods, suggestGoods(pl.lat, pl.lon, n), n);
     cell.city = { name, size, produces, ...(size === 'major' ? { great: true } : {}) };
     placed.push({ q: cell.q, r: cell.r, size });
     got[size]++;
@@ -640,7 +642,8 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
 
 export const REAL_MAP_ATTRIBUTION =
   'Geography from Natural Earth (public domain). Elevation from Terrain Tiles on AWS, ' +
-  'from sources including SRTM, GMTED2010 and ETOPO1.';
+  'from sources including SRTM, GMTED2010 and ETOPO1. What cities produce draws on ' +
+  'Wikipedia articles (CC BY-SA 4.0).';
 
 /** The map as games use it: water mileposts left out. */
 export function forPlay(map: LrMapFile): LrMapFile {

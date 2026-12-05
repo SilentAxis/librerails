@@ -85,7 +85,9 @@ with tests.
   both ([format](formats/lrmap.md#card-set-demand)). Generated payouts follow
   the land distance from the nearest producer.
 - ✅ Regional goods: our own table of what real places produce, to suggest
-  what a city makes on a real-world map.
+  what a city makes on a real-world map. Each town also gets the goods its
+  Wikipedia article's Economy section names (Sudbury nickel, Hamilton steel,
+  Sarnia chemicals), ahead of its area's.
 - ✅ Map editor in the browser (`/editor`): lay a board out from any real
   region (Natural Earth coastlines, lakes, rivers, borders and cities;
   hills and mountains from open elevation data), or start from a blank sea;
