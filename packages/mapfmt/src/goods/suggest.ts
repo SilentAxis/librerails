@@ -41,6 +41,16 @@ export function areasAround(
   return near.slice(0, 1);
 }
 
+/** `first`, then `rest`, without repeats, at most `limit`. */
+export function mergeGoods(first: readonly string[], rest: readonly string[], limit: number): string[] {
+  const out: string[] = [];
+  for (const g of [...first, ...rest]) {
+    if (out.length >= limit) break;
+    if (!out.includes(g)) out.push(g);
+  }
+  return out;
+}
+
 /**
  * Goods a city at this place could produce, most fitting first: the goods of
  * the areas it lies deepest in come first. At most `limit`, without repeats.

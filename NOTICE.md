@@ -19,6 +19,11 @@ otherwise; see [`docs/LICENSING.md`](docs/LICENSING.md).
   North America, Europe and Australia supplements, into `packages/web/public/geo/rivers.json`)
   by `scripts/pack-natural-earth.py`; country and state or province outlines
   into `packages/web/public/geo/regions.json` the same way.
+- **Wikipedia** (CC BY-SA 4.0, en.wikipedia.org): what each place produces is
+  read from the Economy section (or opening and history) of its English
+  Wikipedia article by `scripts/fetch-place-goods.py`. Only the names of goods
+  are kept, in `scripts/data/place-goods.json` and the places in
+  `world.json`; no article text is copied.
 - **Terrain Tiles on AWS** (open data): the map editor fetches elevation tiles
   while it lays out a board; none are bundled. Their sources include SRTM,
   GMTED2010 and ETOPO1; maps made from them carry that credit.

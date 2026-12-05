@@ -21,8 +21,12 @@ export interface GeoData {
   /** Borders between countries, and between states or provinces. */
   readonly borders: readonly (readonly number[])[];
   readonly states: readonly (readonly number[])[];
-  /** `[name, lat, lon, population, country, state]`, most populous first. */
-  readonly places: readonly (readonly [string, number, number, number, string, string])[];
+  /**
+   * `[name, lat, lon, population, country, state, goods?]`, most populous
+   * first; goods (if any) are what the place's Wikipedia article says it
+   * produces, most named first.
+   */
+  readonly places: readonly (readonly [string, number, number, number, string, string, (readonly string[])?])[];
 }
 
 export interface RiverDetail {
@@ -46,16 +50,38 @@ export interface Place {
   readonly population: number;
   readonly country: string;
   readonly state: string;
+  /** What it produces, from its Wikipedia article; empty if unknown. */
+  readonly goods: readonly string[];
 }
 
 export function placesIn(geo: GeoData, box: GeoBox): Place[] {
   const out: Place[] = [];
-  for (const [name, lat, lon, population, country, state] of geo.places) {
+  for (const [name, lat, lon, population, country, state, goods] of geo.places) {
     if (lat >= box.south && lat <= box.north && lon >= box.west && lon <= box.east) {
-      out.push({ name, lat, lon, population, country, state });
+      out.push({ name, lat, lon, population, country, state, goods: goods ?? [] });
     }
   }
   return out;
+}
+
+/**
+ * The goods of the nearest place with known goods within `maxKm` (most named
+ * first), for suggesting what a city there makes; empty if there is none.
+ */
+export function goodsNear(geo: GeoData, lat: number, lon: number, maxKm = 30): readonly string[] {
+  const dLat = maxKm / 111;
+  const dLon = maxKm / (111 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  let best: readonly string[] = [];
+  let bestKm = Infinity;
+  for (const [, la, lo, , , , goods] of geo.places) {
+    if (!goods || goods.length === 0 || Math.abs(la - lat) > dLat || Math.abs(lo - lon) > dLon) continue;
+    const km = Math.hypot((la - lat) * 111, (lo - lon) * 111 * Math.cos((lat * Math.PI) / 180));
+    if (km <= maxKm && km < bestKm) {
+      best = goods;
+      bestKm = km;
+    }
+  }
+  return best;
 }
 
 /** A ring with its bounding box, in packed units, for quick rejection. */

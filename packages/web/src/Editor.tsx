@@ -25,10 +25,12 @@ import {
   defaultRiverRank,
   forPlay,
   generateRealMap,
+  goodsNear,
   gridSize,
   GOODS,
   keptShare,
   loadElevation,
+  mergeGoods,
   parseLrMap,
   picksToPolys,
   readRegions,
@@ -91,7 +93,10 @@ function loadGeo(): Promise<GeoData> {
       return r.json() as Promise<GeoData>;
     }),
     loadRiverDetail(),
-  ]).then(([geo, detail]) => (detail && detail.scale === geo.scale ? { ...geo, riverDetail: detail } : geo));
+  ]).then(([geo, detail]) => {
+    geoLoaded = detail && detail.scale === geo.scale ? { ...geo, riverDetail: detail } : geo;
+    return geoLoaded;
+  });
   geoPromise.catch(() => (geoPromise = null));
   return geoPromise;
 }
@@ -129,6 +134,15 @@ async function loadRiverDetail(): Promise<(RiverDetail & { scale: number }) | nu
   } catch {
     return null;
   }
+}
+
+/** The world data once loaded, for suggestions outside the new-map form. */
+let geoLoaded: GeoData | null = null;
+
+/** What a city here might make: the nearest town's own goods (from Wikipedia), then its area's. */
+function goodsAt(at: { lat: number; lon: number }, limit: number): string[] {
+  const own = geoLoaded ? goodsNear(geoLoaded, at.lat, at.lon) : [];
+  return mergeGoods(own, suggestGoods(at.lat, at.lon, limit), limit);
 }
 
 /** How many rivers to draw: the most Natural Earth scale rank kept. */
@@ -848,7 +862,7 @@ function EditMap(props: EditProps) {
         const m = milepostOf(cur, c);
         if (m && !m.city) {
           const place = placeOf(cur, c);
-          const produces = place ? suggestGoods(place.lat, place.lon, 1) : [];
+          const produces = place ? goodsAt(place, 1) : [];
           commit(setCity(cur, c, { name: newCityName(cur), size: 'small', produces }));
         }
       }
@@ -1193,7 +1207,8 @@ function EditTab(props: {
 function MilepostForm({ doc, at, commit }: { doc: EditDoc; at: Coord; commit: (d: EditDoc) => void }) {
   const m = milepostOf(doc, at)!;
   const place = placeOf(doc, at);
-  const suggested = place ? suggestGoods(place.lat, place.lon, 5) : [];
+  useGeo(); // so goodsAt can use the places' own goods
+  const suggested = place ? goodsAt(place, 5) : [];
   const city = m.city;
   const [name, setName] = useState(city?.name ?? '');
   const [good, setGood] = useState('');
