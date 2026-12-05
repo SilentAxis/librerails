@@ -31,7 +31,7 @@ import type {
   TrackSegment,
 } from './types.js';
 import { coordKey, milepostAt, segmentKey } from './grid.js';
-import { riverCrossings } from './crossings.js';
+import { bridgeCrossings } from './crossings.js';
 import { hexDistance } from './demand.js';
 import { nextInt, seedRng, type RngState } from './rng.js';
 
@@ -128,7 +128,7 @@ export function buildBlocked(state: GameState, a: Coord, b: Coord): string | nul
         if (touches(d, ma) || touches(d, mb)) return `no track may be built there during the ${name}`;
         break;
       case 'flood':
-        if ((inArea(d, a) || inArea(d, b)) && riverCrossings(state.board).has(segmentKey(a, b))) {
+        if ((inArea(d, a) || inArea(d, b)) && bridgeCrossings(state.board).has(segmentKey(a, b))) {
           return `no bridge may be built there during the ${name}`;
         }
         break;
@@ -177,7 +177,7 @@ export function strike(state: GameState, card: DemandCard, drawnBy: PlayerId): G
   let track = state.track;
   let destroyed: TrackSegment[] = [];
   if (d.kind === 'flood' || d.kind === 'conflict') {
-    const bridges = riverCrossings(state.board);
+  const bridges = bridgeCrossings(state.board);
     const gone = (t: TrackSegment) => (inArea(d, t.a) || inArea(d, t.b)) && bridges.has(segmentKey(t.a, t.b));
     destroyed = track.filter(gone);
     track = track.filter((t) => !gone(t));
@@ -261,7 +261,7 @@ const MIN_GROUND = 4;
 export function disasterCards(board: Board, seed: number, contracts: number): DemandCard[] {
   const cities = board.mileposts.filter((m) => m.city).sort((a, b) => a.city!.name.localeCompare(b.city!.name));
   if (cities.length < 2) return [];
-  const bridges = riverCrossings(board);
+  const bridges = bridgeCrossings(board);
   const count = (c: Milepost, r: number, f: (m: Milepost) => boolean) =>
     board.mileposts.filter((m) => hexDistance(m.coord, c.coord) <= r && f(m)).length;
   const bridgesNear = (c: Milepost, r: number) => {

@@ -75,6 +75,21 @@ describe('previewTrack', () => {
 });
 
 describe('route finders', () => {
+  it('suggests a detour around open water and previews the bridge and grade costs', () => {
+    const before = game();
+    const detour = { q: 0, r: 1 };
+    const state: GameState = {
+      ...before,
+      board: {
+        ...before.board,
+        trackLinks: [{ a: W, b: M, water: 'blocked' }, { a: W, b: detour, water: 'bridge', gradeCost: 1 }],
+      },
+    };
+    const route = suggestBuildRoute(state, P1, W, M);
+    expect(route).toEqual([W, detour, M]);
+    expect(previewTrack(state, P1, route!).segments.map((segment) => segment.cost)).toEqual([4, 5]);
+  });
+
   it('routes around expensive terrain', () => {
     const r = suggestBuildRoute(game(), P1, W, X)!;
     expect(r[0]).toEqual(W);

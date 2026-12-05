@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import type { Board, Coord, GameState } from './types.js';
+import type { Board, Coord, GameState, TrackLink } from './types.js';
 import { coordKey, neighbors, segmentKey } from './grid.js';
 
 /**
@@ -11,6 +11,21 @@ import { coordKey, neighbors, segmentKey } from './grid.js';
  * grid is drawn, so the test needs no projection.
  */
 const cache = new WeakMap<Board, ReadonlySet<string>>();
+const linkCache = new WeakMap<Board, ReadonlyMap<string, TrackLink>>();
+
+export function trackLinkAt(board: Board, a: Coord, b: Coord): TrackLink | undefined {
+  if (!board.trackLinks?.length) return undefined;
+  let links = linkCache.get(board);
+  if (!links) {
+    links = new Map(board.trackLinks.map((link) => [segmentKey(link.a, link.b), link]));
+    linkCache.set(board, links);
+  }
+  return links.get(segmentKey(a, b));
+}
+
+export function trackLinkBlocked(board: Board, a: Coord, b: Coord): boolean {
+  return trackLinkAt(board, a, b)?.water === 'blocked';
+}
 
 type Seg = readonly [number, number, number, number];
 
@@ -77,9 +92,29 @@ export function riverCrossings(board: Board): ReadonlySet<string> {
   return out;
 }
 
-/** The bridge surcharge for building a segment between `a` and `b` (0 if no river is crossed). */
+/** The surcharge for a river bridge or an annotated short water crossing. */
 export function bridgeCost(state: GameState, a: Coord, b: Coord): number {
   const fee = state.ruleset.riverCrossingCost ?? 0;
   if (fee <= 0) return 0;
-  return riverCrossings(state.board).has(segmentKey(a, b)) ? fee : 0;
+  return bridgeCrossings(state.board).has(segmentKey(a, b)) ? fee : 0;
+}
+
+const bridgeCache = new WeakMap<Board, ReadonlySet<string>>();
+
+export function bridgeCrossings(board: Board): ReadonlySet<string> {
+  if (!board.trackLinks?.length) return riverCrossings(board);
+  const hit = bridgeCache.get(board);
+  if (hit) return hit;
+  const crossings = new Set(riverCrossings(board));
+  for (const link of board.trackLinks) {
+    const key = segmentKey(link.a, link.b);
+    if (link.water === 'bridge') crossings.add(key);
+    if (link.water === 'blocked') crossings.delete(key);
+  }
+  bridgeCache.set(board, crossings);
+  return crossings;
+}
+
+export function trackLinkCost(state: GameState, a: Coord, b: Coord): number {
+  return bridgeCost(state, a, b) + (trackLinkAt(state.board, a, b)?.gradeCost ?? 0);
 }

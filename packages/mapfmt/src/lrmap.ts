@@ -6,13 +6,16 @@ import type {
   BoardDemand,
   BoardLayout,
   CitySize,
+  Coord,
   DemandCard,
   DemandSettings,
   MapFeature,
   MapFeatureKind,
   Milepost,
   Terrain,
+  TrackLink,
 } from '@librerails/core';
+import { areAdjacent, coordKey, segmentKey } from '@librerails/core';
 
 /**
  * The native LibreRails map format: a small, documented JSON document. Content
@@ -46,8 +49,10 @@ export interface LrMapFile {
   /** Hex orientation for drawing; defaults to `pointy`. */
   readonly layout?: BoardLayout;
   readonly mileposts: readonly LrMilepost[];
-  /** Coastlines, lake shores, rivers and borders to draw (no rules yet). */
+  /** Coastlines, lake shores, rivers and borders. Rivers can require bridges. */
   readonly features?: readonly LrFeature[];
+  /** Restrictions and surcharges on individual track segments. */
+  readonly trackLinks?: readonly TrackLink[];
   /** The map's card set: written cards, generator settings, or both. */
   readonly demand?: LrDemand;
   /**
@@ -106,6 +111,7 @@ export const TERRAINS: readonly Terrain[] = [
   'hot-desert',
   'cold-desert',
   'tundra',
+  'wetland',
   'water',
 ];
 const CITY_SIZES: readonly CitySize[] = ['small', 'medium', 'major'];
@@ -189,6 +195,36 @@ function parseDemand(raw: unknown, mileposts: readonly Milepost[]): BoardDemand 
   return { ...(cards && cards.length > 0 ? { cards } : {}), ...(generate ? { generate } : {}) };
 }
 
+function parseTrackLinks(raw: unknown, mileposts: readonly Milepost[]): TrackLink[] {
+  if (!Array.isArray(raw)) fail('"trackLinks" must be an array');
+  const coords = new Set(mileposts.map((m) => coordKey(m.coord)));
+  const seen = new Set<string>();
+  const endpoint = (value: unknown, label: string): Coord => {
+    const { q, r } = asRecord(value, label);
+    if (typeof q !== 'number' || typeof r !== 'number' || !coords.has(coordKey({ q, r }))) {
+      fail(`${label} must identify a milepost`);
+    }
+    return { q, r };
+  };
+  return raw.map((value, i) => {
+    const label = `trackLinks[${i}]`;
+    const link = asRecord(value, label);
+    const a = endpoint(link['a'], `${label}.a`);
+    const b = endpoint(link['b'], `${label}.b`);
+    const key = segmentKey(a, b);
+    if (!areAdjacent(a, b) || seen.has(key)) fail(`${label} must identify a unique adjacent segment`);
+    seen.add(key);
+    const water = link['water'];
+    const gradeCost = link['gradeCost'];
+    if (water !== undefined && water !== 'bridge' && water !== 'blocked') fail(`${label}.water is invalid`);
+    if (gradeCost !== undefined && (typeof gradeCost !== 'number' || !Number.isSafeInteger(gradeCost) || gradeCost < 1)) {
+      fail(`${label}.gradeCost must be a positive integer`);
+    }
+    if (water === undefined && gradeCost === undefined) fail(`${label} needs a water restriction or grade cost`);
+    return { a, b, ...(water === undefined ? {} : { water }), ...(gradeCost === undefined ? {} : { gradeCost }) };
+  });
+}
+
 /** Parse and validate an untrusted JSON value into an engine Board. */
 export function parseLrMap(json: unknown): Board {
   const root = asRecord(json, 'document');
@@ -249,6 +285,7 @@ export function parseLrMap(json: unknown): Board {
   }
 
   const demand = root['demand'] === undefined ? undefined : parseDemand(root['demand'], mileposts);
+  const trackLinks = root['trackLinks'] === undefined ? [] : parseTrackLinks(root['trackLinks'], mileposts);
 
   return {
     id: root['id'],
@@ -256,6 +293,7 @@ export function parseLrMap(json: unknown): Board {
     mileposts,
     ...(layout === 'flat' ? { layout } : {}),
     ...(features && features.length > 0 ? { features } : {}),
+    ...(trackLinks.length > 0 ? { trackLinks } : {}),
     ...(demand ? { demand } : {}),
   };
 }
@@ -284,6 +322,7 @@ export function serializeBoard(
     ...(board.features && board.features.length > 0
       ? { features: board.features.map((f) => ({ kind: f.kind, path: f.path })) }
       : {}),
+    ...(board.trackLinks?.length ? { trackLinks: board.trackLinks } : {}),
     ...(board.demand ? { demand: serializeDemand(board.demand) } : {}),
   };
 }

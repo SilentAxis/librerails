@@ -23,7 +23,7 @@
 
 import type { Action } from './actions.js';
 import { coordKey, neighbors, segmentKey } from './grid.js';
-import { bridgeCost } from './crossings.js';
+import { trackLinkBlocked, trackLinkCost } from './crossings.js';
 import { buildCostInto, trainUpgradeCost } from './ruleset.js';
 import { cityEntryError, greatCitiesConnected, greatCitiesNeeded, reduce, wealthGoal } from './reduce.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
@@ -246,8 +246,9 @@ function buildTree(v: View, sources: readonly string[]): Tree {
       let w: number;
       if (seg === v.me.id) w = 0;
       else if (seg !== undefined) continue;
+      else if (trackLinkBlocked(v.state.board, toCoord(k), n)) continue;
       else if (mp.city && isClosed(mp)) continue;
-      else w = buildCostInto(v.state.ruleset, mp) + bridgeCost(v.state, toCoord(k), n);
+      else w = buildCostInto(v.state.ruleset, mp) + trackLinkCost(v.state, toCoord(k), n);
       const nd = d + w;
       if (nd < (dist.get(nk) ?? Infinity)) {
         dist.set(nk, nd);

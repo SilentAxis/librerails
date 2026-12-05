@@ -5,7 +5,8 @@ Pack Natural Earth data (public domain, https://www.naturalearthdata.com) into
 packages/web/public/geo/world.json, the geography the map editor builds
 real-world boards from, and packages/web/public/geo/rivers.json, the detailed
 rivers it adds when it has them, and packages/web/public/geo/regions.json,
-the country and state or province outlines a map can be cut to.
+the country and state or province outlines a map can be cut to. The optional North America lake supplement
+is packed into lakes-na.json beside the other files.
 
 Download these GeoJSON files (for example from
 https://github.com/nvkelso/natural-earth-vector/tree/master/geojson) into one
@@ -19,6 +20,7 @@ folder, then run:
   ne_10m_rivers_lake_centerlines, ne_10m_rivers_north_america,
   ne_10m_rivers_europe, ne_10m_rivers_australia (the rivers.json files; any
   that are missing are left out)
+  ne_10m_lakes_north_america (optional lakes-na.json)
 
   ne_50m_admin_0_countries, ne_10m_admin_1_states_provinces (regions.json)
 
@@ -82,6 +84,17 @@ doc = {
 s = json.dumps(doc, separators=(',', ':'), ensure_ascii=False)
 open(out, 'w', encoding='utf8').write(s)
 print(len(s), {k: len(v) for k, v in doc.items() if isinstance(v, list)})
+
+lake_file = 'ne_10m_lakes_north_america'
+if os.path.exists(os.path.join(src, lake_file + '.geojson')):
+    ldoc = {
+        'source': 'Natural Earth North America lake supplement (public domain), naturalearthdata.com',
+        'scale': Q,
+        'lakes': polys(load(lake_file)),
+    }
+    ls = json.dumps(ldoc, separators=(',', ':'))
+    open(os.path.join(os.path.dirname(out), 'lakes-na.json'), 'w', encoding='utf8').write(ls)
+    print(len(ls), {'lakes': len(ldoc['lakes'])})
 
 RIVER_FILES = ['ne_10m_rivers_lake_centerlines', 'ne_10m_rivers_north_america',
                'ne_10m_rivers_europe', 'ne_10m_rivers_australia']
