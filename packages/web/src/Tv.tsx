@@ -7,10 +7,11 @@
  * without a seat and needs no input once the game is under way.
  *
  * Open /tv on the device that drives the TV, e.g. a Mac or iPad AirPlaying
- * to an Apple TV, a laptop on HDMI, or a smart TV's own browser.
+ * to an Apple TV, a laptop on HDMI, or a smart TV's own browser. /tv?new
+ * starts a room straight away, for screens nobody can click on (see tvStart).
  */
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { greatCitiesNeeded, RULESETS, rulesetById, wealthGoal } from '@librerails/core';
 import type { GameState, Player, PlayerId } from '@librerails/core';
 import { Board, type PlanMode } from './Board';
@@ -21,6 +22,7 @@ import { useMaps } from './Lobby';
 import { inviteUrl, useGameConnection, type GameConnection } from './net';
 import { previewMove, previewTrack } from './planner';
 import { Qr } from './Qr';
+import { autoStartFrom } from './tvStart';
 
 export const TV_PATH = '/tv';
 
@@ -102,6 +104,22 @@ function TvHome({ conn }: { conn: GameConnection }) {
   const [disasters, setDisasters] = useState(true);
   const chosenMap = (maps.some((m) => m.id === mapId) && mapId) || maps[0]?.id || '';
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
+
+  // /tv?new: create a room as soon as the maps are known, once.
+  const auto = useMemo(
+    () => autoStartFrom(location.search, maps.map((m) => m.id), RULESETS.map((r) => r.id!)),
+    [maps],
+  );
+  const asked = useMemo(() => new URLSearchParams(location.search).has('new'), []);
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (!auto || autoDone.current) return;
+    autoDone.current = true;
+    conn.createRoom(auto.mapId, '', auto.rulesetId, auto.disasters);
+    // Leaving the room later shows this page, not another new room.
+    history.replaceState(null, '', location.pathname + location.hash);
+  }, [auto, conn]);
+  if (asked && !autoDone.current && !conn.error) return <main className="tv-home tv-sub">Starting a new game…</main>;
 
   const watch = (e: FormEvent) => {
     e.preventDefault();
@@ -293,6 +311,9 @@ function TvGame({ conn, game }: { conn: GameConnection; game: GameState }) {
         {winner && (
           <div className="tv-winner" role="status">
             <span className="swatch" style={{ background: winner.color }} /> {winner.name} wins!
+            <button type="button" className="secondary tv-exit" onClick={conn.leaveRoom}>
+              Exit game
+            </button>
           </div>
         )}
       </div>
@@ -334,7 +355,13 @@ function TvGame({ conn, game }: { conn: GameConnection; game: GameState }) {
             <div>
               <div className="muted">Room</div>
               <div className="tv-code-small">{conn.roomId}</div>
-              <FullScreenButton />
+              <div className="tv-corner-buttons">
+                <FullScreenButton />
+                {/* Only this screen stops showing the game: the phones play on. */}
+                <button type="button" className="ghost tv-exit" onClick={conn.leaveRoom}>
+                  Exit game
+                </button>
+              </div>
             </div>
           </div>
         )}

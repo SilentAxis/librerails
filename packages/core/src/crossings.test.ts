@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { bridgeCost, riverCrossings } from './crossings.js';
+import { landDistances } from './demand.js';
 import { reduce } from './reduce.js';
 import { DEFAULT_RULESET } from './ruleset.js';
 import { segmentKey } from './grid.js';
@@ -64,5 +65,22 @@ describe('river crossings', () => {
   it('is free when the ruleset sets no bridge cost', () => {
     const s = { ...state(), ruleset: { ...DEFAULT_RULESET, riverCrossingCost: 0 } };
     expect(bridgeCost(s, A, B)).toBe(0);
+  });
+
+  it('rejects an open-water shortcut and charges for the narrow crossing and grade', () => {
+    const s: GameState = {
+      ...state(),
+      board: {
+        ...board,
+        features: [],
+        trackLinks: [{ a: B, b: A, water: 'blocked' }, { a: A, b: C, water: 'bridge', gradeCost: 1 }],
+      },
+    };
+    expect(reduce(s, { type: 'BUILD_TRACK', player: P1, a: A, b: B })).toEqual({
+      ok: false, error: 'open water blocks this segment',
+    });
+    const over = reduce(s, { type: 'BUILD_TRACK', player: P1, a: A, b: C });
+    expect(over.ok && over.state.players[0]!.cash).toBe(46);
+    expect(landDistances(s.board, [A]).get('1,0')).toBe(2);
   });
 });

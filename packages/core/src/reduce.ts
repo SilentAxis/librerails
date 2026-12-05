@@ -5,7 +5,7 @@ import type { Action } from './actions.js';
 import type { Coord, DemandCard, GameState, Milepost, Player, PlayerId, TrackSegment, TurnState } from './types.js';
 import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid.js';
 import { buildCostInto, isTrainUpgrade, trainUpgradeCost, turnPhases } from './ruleset.js';
-import { bridgeCost } from './crossings.js';
+import { trackLinkBlocked, trackLinkCost } from './crossings.js';
 import { buildBlocked, cargoBlocked, drawContract, entryBlocked, onTurnStart, stepCost } from './disasters.js';
 
 export type ReduceResult =
@@ -240,6 +240,7 @@ function buildTrack(
   const mpB = milepostAt(state.board, action.b);
   if (!mpA || !mpB) return err('a segment endpoint is off the board');
   if (!areAdjacent(action.a, action.b)) return err('mileposts are not adjacent');
+  if (trackLinkBlocked(state.board, action.a, action.b)) return err('open water blocks this segment');
 
   const key = segmentKey(action.a, action.b);
   if (state.track.some((s) => segmentKey(s.a, s.b) === key)) {
@@ -271,7 +272,7 @@ function buildTrack(
 
   const costInto = (m: Milepost): number => buildCostInto(rules, m);
   let cost = aOwned && bOwned ? Math.max(costInto(mpA), costInto(mpB)) : costInto(to);
-  cost = Math.max(1, cost) + bridgeCost(state, action.a, action.b);
+  cost = Math.max(1, cost) + trackLinkCost(state, action.a, action.b);
 
   const majorBuilds = (state.turn.majorBuilds ?? 0) + (isMajor(from) ? 1 : 0);
   if (rules.majorCityBuildsPerTurn !== undefined && isMajor(from) && majorBuilds > rules.majorCityBuildsPerTurn) {

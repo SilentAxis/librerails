@@ -24,6 +24,7 @@ export const DEFAULT_TERRAIN_COST: Readonly<Record<Terrain, number>> = {
   'hot-desert': 2,
   'cold-desert': 2,
   tundra: 3,
+  wetland: 3,
   water: 0,
 };
 
@@ -59,7 +60,7 @@ export const CLASSIC_RULESET: Ruleset = {
   wealthGoal: 250,
   trainTiers: DEFAULT_TRAIN_TIERS,
   // Deserts are open ground; tundra is frozen and boggy, priced like a mountain.
-  terrainCost: { plain: 1, forest: 1, hill: 2, mountain: 2, alpine: 2, 'hot-desert': 1, 'cold-desert': 1, tundra: 2, water: 0 },
+  terrainCost: { plain: 1, forest: 1, hill: 2, mountain: 2, alpine: 2, 'hot-desert': 1, 'cold-desert': 1, tundra: 2, wetland: 3, water: 0 },
   riverCrossingCost: 2,
   phases: ['move', 'build'],
   initialBuildTurns: 2,
@@ -123,5 +124,5 @@ export function buildCostInto(ruleset: Ruleset, m: Milepost): number {
 
 /** A terrain's build cost; one a ruleset (say, from an older saved game) does not price costs like plain. */
 export function terrainBuildCost(ruleset: Ruleset, terrain: Terrain): number {
-  return ruleset.terrainCost[terrain] ?? ruleset.terrainCost.plain;
+  return ruleset.terrainCost[terrain] ?? (terrain === 'wetland' ? DEFAULT_TERRAIN_COST.wetland : ruleset.terrainCost.plain);
 }

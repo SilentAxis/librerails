@@ -10,7 +10,7 @@
  * finders are only UX helpers that suggest a path; the engine judges it.
  */
 
-import { areAdjacent, bridgeCost, coordKey, neighbors, reduce, sameCoord, segmentKey, terrainBuildCost } from '@librerails/core';
+import { areAdjacent, buildCostInto, coordKey, neighbors, reduce, sameCoord, segmentKey, trackLinkBlocked, trackLinkCost } from '@librerails/core';
 import type { Action, Coord, GameState, PlayerId } from '@librerails/core';
 
 /* ------------------------------------------------------------------ */
@@ -121,11 +121,6 @@ export function previewMove(state: GameState, player: PlayerId, path: readonly C
 /* ------------------------------------------------------------------ */
 
 /** Estimated cost of building into a milepost, used only to rank routes. */
-function stepCost(state: GameState, c: Coord): number {
-  const m = state.board.mileposts.find((x) => sameCoord(x.coord, c));
-  return m ? Math.max(1, terrainBuildCost(state.ruleset, m.terrain)) : Infinity;
-}
-
 /**
  * Cheapest-looking route from `from` to `to` for building. Own track is free,
  * other players' track is avoided. Returns the full path including both ends,
@@ -139,7 +134,7 @@ export function suggestBuildRoute(
   maxNodes = 4000,
 ): Coord[] | null {
   if (sameCoord(from, to)) return [from];
-  const onBoard = new Set(state.board.mileposts.map((m) => coordKey(m.coord)));
+  const onBoard = new Map(state.board.mileposts.map((m) => [coordKey(m.coord), m]));
   if (!onBoard.has(coordKey(to))) return null;
   const owner = new Map(state.track.map((s) => [segmentKey(s.a, s.b), s.owner]));
 
@@ -158,10 +153,12 @@ export function suggestBuildRoute(
     if (sameCoord(c, to)) break;
     for (const n of neighbors(c)) {
       const nk = coordKey(n);
-      if (!onBoard.has(nk)) continue;
+      const milepost = onBoard.get(nk);
+      if (!milepost) continue;
       const o = owner.get(segmentKey(c, n));
       if (o !== undefined && o !== player) continue;
-      const nd = d + (o === player ? 0 : stepCost(state, n) + bridgeCost(state, c, n));
+      if (o !== player && trackLinkBlocked(state.board, c, n)) continue;
+      const nd = d + (o === player ? 0 : buildCostInto(state.ruleset, milepost) + trackLinkCost(state, c, n));
       if (nd < (dist.get(nk) ?? Infinity)) {
         dist.set(nk, nd);
         prev.set(nk, c);
