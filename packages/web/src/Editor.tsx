@@ -90,8 +90,13 @@ function loadGeo(): Promise<GeoData> {
       if (!r.ok) throw new Error(`could not load the world map (${r.status})`);
       return r.json() as Promise<GeoData>;
     }),
-    loadRiverDetail(),
-  ]).then(([geo, detail]) => (detail && detail.scale === geo.scale ? { ...geo, riverDetail: detail } : geo));
+    loadGeoDetail<RiverDetail>('/geo/rivers.json'),
+    loadGeoDetail<{ lakes: GeoData['lakes'] }>('/geo/lakes-na.json'),
+  ]).then(([geo, rivers, lakes]) => ({
+    ...geo,
+    ...(rivers?.scale === geo.scale ? { riverDetail: rivers } : {}),
+    ...(lakes?.scale === geo.scale ? { lakeDetail: lakes.lakes } : {}),
+  }));
   geoPromise.catch(() => (geoPromise = null));
   return geoPromise;
 }
@@ -120,12 +125,12 @@ function useRegions(wanted: boolean): { regions: Regions | null; error: string |
   return { regions, error };
 }
 
-/** The detailed rivers; without them maps get only the big rivers. */
-async function loadRiverDetail(): Promise<(RiverDetail & { scale: number }) | null> {
+/** Optional detail files can fall back to the world data. */
+async function loadGeoDetail<T>(url: string): Promise<(T & { scale: number }) | null> {
   try {
-    const r = await fetch('/geo/rivers.json');
+    const r = await fetch(url);
     if (!r.ok) return null;
-    return (await r.json()) as RiverDetail & { scale: number };
+    return (await r.json()) as T & { scale: number };
   } catch {
     return null;
   }
@@ -179,6 +184,7 @@ const PRESETS: readonly Preset[] = [
   { name: 'Eastern United States', box: { south: 25, west: -92, north: 47.5, east: -67 } },
   { name: 'Western United States', box: { south: 31, west: -125, north: 49.5, east: -102 } },
   { name: 'Southern Canada', box: { south: 42, west: -130, north: 58, east: -52 } },
+  { name: 'Ontario and the Great Lakes', box: { south: 41.65, west: -95.2, north: 56.9, east: -74.3 } },
   { name: 'Mexico', box: { south: 14.5, west: -118, north: 33, east: -86 } },
   { name: 'Europe', box: { south: 36, west: -11, north: 60, east: 32 } },
   { name: 'Great Britain and Ireland', box: { south: 49.8, west: -10.8, north: 59, east: 2 } },
@@ -763,6 +769,7 @@ const TERRAINS: readonly { t: Terrain; label: string; color: string }[] = [
   { t: 'hot-desert', label: 'Hot desert', color: '#c9a557' },
   { t: 'cold-desert', label: 'Cold desert', color: '#9e9478' },
   { t: 'tundra', label: 'Tundra', color: '#8fb0ab' },
+  { t: 'wetland', label: 'Wetland', color: '#496866' },
   { t: 'water', label: 'Water', color: '#1f4f75' },
 ];
 

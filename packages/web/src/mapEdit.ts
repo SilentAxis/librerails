@@ -8,7 +8,7 @@
  */
 
 import type { Board, Coord, Terrain } from '@librerails/core';
-import { coordKey, neighbors, RULESETS } from '@librerails/core';
+import { coordKey, neighbors, RULESETS, trackLinkBlocked } from '@librerails/core';
 import {
   forPlay,
   GeoGrid,
@@ -205,9 +205,10 @@ export function checkMap(doc: EditDoc): MapCheck {
       const stack = [m.coord];
       comp.set(k, id);
       while (stack.length > 0) {
-        for (const n of neighbors(stack.pop()!)) {
+        const from = stack.pop()!;
+        for (const n of neighbors(from)) {
           const nk = coordKey(n);
-          if (land.has(nk) && !comp.has(nk)) {
+          if (land.has(nk) && !comp.has(nk) && !trackLinkBlocked(board, from, n)) {
             comp.set(nk, id);
             stack.push(n);
           }

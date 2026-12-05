@@ -89,6 +89,7 @@ const TERRAIN_FILL: Record<string, string> = {
   'hot-desert': '#a3843f',
   'cold-desert': '#7c7864',
   tundra: '#6f8c88',
+  wetland: '#496866',
   water: '#183a55',
 };
 

@@ -26,6 +26,7 @@ export type Terrain =
   | 'hot-desert'
   | 'cold-desert'
   | 'tundra'
+  | 'wetland'
   | 'water';
 export type CitySize = 'small' | 'medium' | 'major';
 
@@ -60,13 +61,21 @@ export type BoardLayout = 'pointy' | 'flat';
 export type MapFeatureKind = 'coast' | 'lake' | 'river' | 'border';
 
 /**
- * A line drawn on the map: a coastline, lake shore, river or border. Drawing
- * only, for now: no rule reads these.
+ * A line drawn on the map: a coastline, lake shore, river or border. River
+ * lines also determine which links need bridges.
  */
 export interface MapFeature {
   readonly kind: MapFeatureKind;
   /** Points as a flat list `q0, r0, q1, r1, …` in axial units; may be fractional. */
   readonly path: readonly number[];
+}
+
+/** Construction constraints for one undirected link between adjacent mileposts. */
+export interface TrackLink {
+  readonly a: Coord;
+  readonly b: Coord;
+  readonly water?: 'bridge' | 'blocked';
+  readonly gradeCost?: number;
 }
 
 export interface Board {
@@ -75,6 +84,7 @@ export interface Board {
   readonly mileposts: readonly Milepost[];
   readonly layout?: BoardLayout;
   readonly features?: readonly MapFeature[];
+  readonly trackLinks?: readonly TrackLink[];
   /** The map's own contracts; without it a deck is generated with defaults. */
   readonly demand?: BoardDemand;
 }

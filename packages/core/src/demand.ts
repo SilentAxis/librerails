@@ -3,6 +3,7 @@
 
 import type { Board, Coord, DemandCard, DemandOffer, DemandSettings } from './types.js';
 import { coordKey, neighbors } from './grid.js';
+import { trackLinkBlocked } from './crossings.js';
 import { nextInt, seedRng, type RngState } from './rng.js';
 
 export interface DemandDeckOptions extends DemandSettings {
@@ -44,7 +45,7 @@ export function landDistances(board: Board, sources: readonly Coord[]): Map<stri
     for (const c of frontier) {
       for (const n of neighbors(c)) {
         const k = coordKey(n);
-        if (land.has(k) && !dist.has(k)) {
+        if (land.has(k) && !dist.has(k) && !trackLinkBlocked(board, c, n)) {
           dist.set(k, d);
           next.push(n);
         }

@@ -8,13 +8,14 @@
  * table), and coastlines, lake shores, rivers and borders as map lines.
  */
 
-import type { CitySize, Terrain } from '@librerails/core';
+import { coordKey, neighbors, segmentKey, type CitySize, type Coord, type Terrain, type TrackLink } from '@librerails/core';
 import { LRMAP_FORMAT, LRMAP_VERSION, type LrFeature, type LrGeo, type LrMapFile, type LrMilepost } from '../lrmap.js';
 import { suggestGoods } from '../goods/suggest.js';
 import { PolygonSet, placesIn, type GeoBox, type GeoData, type Place } from './geodata.js';
 import { climateAt, type ClimateTerrain } from './climate.js';
 import type { ElevationSampler } from './elevation.js';
 import { azimuthalEqualArea, type Projection } from './projection.js';
+import { geographicLink, HUDSON_LOWLANDS, LOWLANDS_SCALE, LOWLANDS_SOURCE } from './trackGeography.js';
 
 const SQRT3 = Math.sqrt(3);
 const ROW = SQRT3 / 2;
@@ -332,6 +333,8 @@ export function riversFor(geo: GeoData, rank: number | undefined): readonly (rea
   return d.rivers.filter((_, i) => (d.ranks[i] ?? 0) <= rank);
 }
 
+const mapLakes = (geo: GeoData): GeoData['lakes'] => geo.lakeDetail ? [...geo.lakes, ...geo.lakeDetail] : geo.lakes;
+
 /**
  * Roughly what share of a box's grid stays on a map cut to `within`: water,
  * and land inside the outlines (sampled on a coarse grid). 1 when not cut.
@@ -339,7 +342,7 @@ export function riversFor(geo: GeoData, rank: number | undefined): readonly (rea
 export function keptShare(geo: GeoData, box: GeoBox, within?: Outlines): number {
   if (!within) return 1;
   const land = new PolygonSet(geo.land, geo.scale, box);
-  const lakes = new PolygonSet(geo.lakes, geo.scale, box);
+  const lakes = new PolygonSet(mapLakes(geo), geo.scale, box);
   const inside = new PolygonSet(within.polys, within.scale, box);
   const N = 40;
   let kept = 0;
@@ -399,7 +402,14 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     east: Math.min(180, box.east + 3),
   };
   const land = new PolygonSet(geo.land, geo.scale, pad);
-  const lakes = new PolygonSet(geo.lakes, geo.scale, pad);
+  const lakePolygons = mapLakes(geo);
+  const lakes = new PolygonSet(lakePolygons, geo.scale, pad);
+  const lowlands = new PolygonSet(HUDSON_LOWLANDS, LOWLANDS_SCALE, pad);
+  const isLand = (lat: number, lon: number): boolean => land.contains(lat, lon) && !lakes.contains(lat, lon);
+  const elevation = opts.elevation;
+  const landElevation: ElevationSampler | undefined = elevation
+    ? (lat, lon) => (isLand(lat, lon) ? elevation(lat, lon) : undefined)
+    : undefined;
 
   interface Cell {
     q: number;
@@ -432,23 +442,23 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
       const aq = q + shiftQ;
       const ar = row.r + shiftR;
       const { lat, lon } = grid.toLatLon(aq, ar);
-      const isLand = land.contains(lat, lon) && !lakes.contains(lat, lon);
-      if (isLand && !picked(aq, ar)) {
+      const onLand = isLand(lat, lon);
+      if (onLand && !picked(aq, ar)) {
         cut++;
         continue;
       }
       let ground: Ground | undefined;
-      if (isLand && opts.elevation) {
+      if (onLand && landElevation) {
         const samples: number[] = [];
         const c = grid.toKm(aq, ar);
         for (const [dx, dy] of SAMPLE_OFFSETS) {
           const p = proj.inverse(c.x + dx * s, c.y + dy * s);
-          const e = opts.elevation(p.lat, p.lon);
+          const e = landElevation(p.lat, p.lon);
           if (e !== undefined) samples.push(e);
         }
         ground = groundOf(samples, s) ?? undefined;
       }
-      cells.set(key(aq, ar), { q: aq, r: ar, terrain: isLand ? 'plain' : 'water', ground });
+      cells.set(key(aq, ar), { q: aq, r: ar, terrain: onLand ? 'plain' : 'water', ground });
     }
   }
   if (inside && ![...cells.values()].some((c) => c.terrain !== 'water')) {
@@ -457,18 +467,39 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   // Terrain, once all the land's ground is known (local relief needs all of it).
   const grounds = [...cells.values()].flatMap((c) => (c.ground ? [c.ground.relief] : []));
   const limits = opts.relief === 'local' ? localLimits(grounds) : REAL_LIMITS;
+  let wetlandCount = 0;
   for (const c of cells.values()) {
     if (c.terrain === 'water') continue;
     if (c.ground) c.terrain = terrainOf(c.ground, limits);
-    if (opts.climate !== false) {
-      const { lat, lon } = grid.toLatLon(c.q, c.r);
+    const { lat, lon } = grid.toLatLon(c.q, c.r);
+    if (lowlands.contains(lat, lon) && c.terrain === 'plain') {
+      c.terrain = 'wetland';
+      wetlandCount++;
+    } else if (opts.climate !== false) {
       c.terrain = withClimate(c.terrain, climateAt(lat, lon));
     }
   }
 
+  const links = new Map<string, TrackLink>();
+  const directions = [[1, 0], [0, 1], [1, -1]] as const;
+  for (const c of cells.values()) {
+    if (c.terrain === 'water') continue;
+    const a: Coord = { q: c.q, r: c.r };
+    for (const [dq, dr] of directions) {
+      const b = { q: a.q + dq, r: a.r + dr };
+      const next = cells.get(coordKey(b));
+      if (!next || next.terrain === 'water') continue;
+      const link = geographicLink(a, b, grid, isLand, landElevation);
+      if (link) links.set(segmentKey(a, b), link);
+    }
+  }
+  const landNeighbor = (from: Coord, to: Coord): Cell | undefined => {
+    const c = cells.get(coordKey(to));
+    return c && c.terrain !== 'water' && links.get(segmentKey(from, to))?.water !== 'blocked' ? c : undefined;
+  };
+
   // Land joined together, so major cities (which a win must link by track)
   // all go on the biggest landmass: there are no ferries.
-  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]] as const;
   const landmass = new Map<string, number>();
   const massSize: number[] = [];
   for (const c of cells.values()) {
@@ -480,9 +511,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     while (stack.length > 0) {
       const x = stack.pop()!;
       n++;
-      for (const [dq, dr] of DIRS) {
-        const nb = cells.get(key(x.q + dq, x.r + dr));
-        if (nb && nb.terrain !== 'water' && !landmass.has(key(nb.q, nb.r))) {
+      for (const next of neighbors(x)) {
+        const nb = landNeighbor(x, next);
+        if (nb && !landmass.has(key(nb.q, nb.r))) {
           landmass.set(key(nb.q, nb.r), id);
           stack.push(nb);
         }
@@ -561,9 +592,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     while (stack.length > 0) {
       const x = stack.pop()!;
       comp.push(x);
-      for (const [dq, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]] as const) {
-        const n = cells.get(key(x.q + dq, x.r + dr));
-        if (n && n.terrain !== 'water' && !seen.has(key(n.q, n.r))) {
+      for (const next of neighbors(x)) {
+        const n = landNeighbor(x, next);
+        if (n && !seen.has(key(n.q, n.r))) {
           seen.add(key(n.q, n.r));
           stack.push(n);
         }
@@ -584,7 +615,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   const features: LrFeature[] = [];
   const step = s / 5;
   for (const poly of geo.land) projectLines(poly, geo.scale, grid, inBoard, 'coast', features, step);
-  for (const poly of geo.lakes) projectLines(poly, geo.scale, grid, inBoard, 'lake', features, step);
+  for (const poly of lakePolygons) projectLines(poly, geo.scale, grid, inBoard, 'lake', features, step);
   projectLines(riversFor(geo, opts.riverRank), geo.scale, grid, inBoard, 'river', features, step);
   projectLines(geo.borders, geo.scale, grid, inBoard, 'border', features, step);
   if (opts.stateBorders !== false) projectLines(geo.states, geo.scale, grid, inBoard, 'border', features, step);
@@ -598,9 +629,10 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     id: opts.id,
     name: opts.name,
     license: 'CC-BY-SA-4.0',
-    attribution: REAL_MAP_ATTRIBUTION,
+    attribution: wetlandCount ? `${REAL_MAP_ATTRIBUTION} ${LOWLANDS_SOURCE}` : REAL_MAP_ATTRIBUTION,
     mileposts,
     features,
+    ...(links.size ? { trackLinks: [...links.values()] } : {}),
     geo: geoInfo,
   };
   return { map, stats: { land: landCount - specks, water: cells.size - landCount + specks, cities: got }, warnings };
@@ -612,5 +644,11 @@ export const REAL_MAP_ATTRIBUTION =
 
 /** The map as games use it: water mileposts left out. */
 export function forPlay(map: LrMapFile): LrMapFile {
-  return { ...map, mileposts: map.mileposts.filter((m) => m.terrain !== 'water') };
+  const mileposts = map.mileposts.filter((m) => m.terrain !== 'water');
+  if (!Array.isArray(map.trackLinks) || map.trackLinks.length === 0) return { ...map, mileposts };
+  const water = new Set(map.mileposts.filter((m) => m.terrain === 'water').map(coordKey));
+  const isWater = (c: Coord | undefined): boolean =>
+    typeof c?.q === 'number' && typeof c.r === 'number' && water.has(coordKey(c));
+  const trackLinks = map.trackLinks.filter((link) => !isWater(link?.a) && !isWater(link?.b));
+  return { ...map, mileposts, trackLinks };
 }

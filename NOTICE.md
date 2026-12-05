@@ -18,10 +18,14 @@ otherwise; see [`docs/LICENSING.md`](docs/LICENSING.md).
   `packages/web/public/geo/world.json` (and the detailed rivers, including the
   North America, Europe and Australia supplements, into `packages/web/public/geo/rivers.json`)
   by `scripts/pack-natural-earth.py`; country and state or province outlines
-  into `packages/web/public/geo/regions.json` the same way.
+  into `packages/web/public/geo/regions.json` and the North America lake supplement
+  into `packages/web/public/geo/lakes-na.json` the same way.
 - **Terrain Tiles on AWS** (open data): the map editor fetches elevation tiles
   while it lays out a board; none are bundled. Their sources include SRTM,
   GMTED2010 and ETOPO1; maps made from them carry that credit.
+- **Geospatial Ontario**: the generalized [Hudson Bay Lowlands ecozone boundary](https://geohub.lio.gov.on.ca/datasets/ecozone)
+  is used to generate wetland terrain. Contains information licensed under the
+  [Open Government Licence – Ontario](https://www.ontario.ca/page/open-government-licence-ontario).
 
 ## Independence / non-affiliation
 

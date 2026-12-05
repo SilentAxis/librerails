@@ -17,6 +17,7 @@ file's `license` says otherwise.
 | `layout` | no | `"pointy"` (default) or `"flat"` hexes; drawing only |
 | `mileposts` | yes | the board, see below |
 | `features` | no | lines to draw: `coast`, `lake`, `river`, `border` |
+| `trackLinks` | no | segment-specific water restrictions and grade costs |
 | `demand` | no | the map's card set, see below |
 | `geo` | no | where a real-world map lies on the globe, see below |
 
@@ -24,9 +25,18 @@ file's `license` says otherwise.
 
 `{ "q": 0, "r": 0, "terrain": "plain", "city": { … } }`: axial grid
 coordinates, a terrain (`plain`, `forest`, `hill`, `mountain`, `alpine`,
-`hot-desert`, `cold-desert`, `tundra`, `water`) and, for a city, `name`, `size` (`small`, `medium`, `major`),
+`hot-desert`, `cold-desert`, `tundra`, `wetland`, `water`) and, for a city, `name`, `size` (`small`, `medium`, `major`),
 `produces` (a list of goods) and `great` (counts toward the win). A city
 bigger than one milepost repeats the same name on each of its mileposts.
+
+## Track links (`trackLinks`)
+
+Each entry has two adjacent milepost coordinates, `a` and `b`. The order is
+irrelevant. `water: "blocked"` prevents construction across open water.
+`water: "bridge"` uses the ruleset's bridge surcharge, charged once if a river
+also crosses that link. An optional positive integer `gradeCost` adds to the
+build cost in either direction. Include `water`, `gradeCost`, or both. Links
+without an entry use their terrain and any river crossing as usual.
 
 ## Card set (`demand`)
 

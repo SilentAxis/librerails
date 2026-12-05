@@ -12,6 +12,7 @@ export interface GeoData {
   /** Land polygons: each a list of rings (outer ring, then holes). */
   readonly land: readonly (readonly (readonly number[])[])[];
   readonly lakes: readonly (readonly (readonly number[])[])[];
+  readonly lakeDetail?: GeoData['lakes'];
   readonly rivers: readonly (readonly number[])[];
   /**
    * More rivers, from a second file: each line with its Natural Earth scale
