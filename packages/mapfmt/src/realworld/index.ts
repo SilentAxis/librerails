@@ -6,3 +6,4 @@ export * from './projection.js';
 export * from './elevation.js';
 export * from './generate.js';
 export * from './climate.js';
+export * from './regions.js';

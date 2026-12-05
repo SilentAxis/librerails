@@ -20,14 +20,21 @@ import {
   type Terrain,
 } from '@librerails/core';
 import {
+  boxAround,
   checkBox,
   defaultRiverRank,
   forPlay,
   generateRealMap,
   gridSize,
   GOODS,
+  keptShare,
   loadElevation,
   parseLrMap,
+  picksToPolys,
+  readRegions,
+  regionAt,
+  regionParts,
+  regionsNear,
   REAL_MAP_ATTRIBUTION,
   spacingFor,
   suggestGoods,
@@ -36,6 +43,11 @@ import {
   type GeoData,
   type LrCard,
   type LrCity,
+  type Outlines,
+  type RegionData,
+  type RegionLevel,
+  type RegionPick,
+  type Regions,
   type Relief,
   type RiverDetail,
   type TileFetcher,
@@ -82,6 +94,30 @@ function loadGeo(): Promise<GeoData> {
   ]).then(([geo, detail]) => (detail && detail.scale === geo.scale ? { ...geo, riverDetail: detail } : geo));
   geoPromise.catch(() => (geoPromise = null));
   return geoPromise;
+}
+
+let regionsPromise: Promise<Regions> | null = null;
+/** Country and state outlines, fetched the first time someone picks regions. */
+function useRegions(wanted: boolean): { regions: Regions | null; error: string | null } {
+  const [regions, setRegions] = useState<Regions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!wanted || regions) return;
+    let live = true;
+    regionsPromise ??= fetch('/geo/regions.json').then(async (r) => {
+      if (!r.ok) throw new Error(`could not load the country and state outlines (${r.status})`);
+      return readRegions((await r.json()) as RegionData);
+    });
+    regionsPromise.catch(() => (regionsPromise = null));
+    regionsPromise.then(
+      (g) => live && setRegions(g),
+      (e: Error) => live && setError(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wanted, regions]);
+  return { regions, error };
 }
 
 /** The detailed rivers; without them maps get only the big rivers. */
@@ -298,9 +334,62 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
   const [error, setError] = useState<string | null>(null);
   const [blank, setBlank] = useState({ cols: 50, rows: 34 });
 
+  const [level, setLevel] = useState<RegionLevel>('state');
+  const [picks, setPicks] = useState<readonly RegionPick[]>([]);
+  const { regions, error: regionsError } = useRegions(tool === 'pick' || picks.length > 0);
+
   const boxProblem = box ? checkBox(box) : null;
-  const spacing = box && !boxProblem ? spacingFor(box, target) : null;
-  const total = box && spacing ? gridSize(box, spacing) : 0;
+  const within = useMemo((): Outlines | undefined => picksToPolys(picks) ?? undefined, [picks]);
+  // Neighbours that were not picked, so a coastal milepost just off a picked outline is not taken for theirs.
+  const without = useMemo((): Outlines | undefined => {
+    if (!regions || !box || picks.length === 0) return undefined;
+    const ids = new Set(picks.map((p) => p.region.id));
+    const levels = new Set(picks.map((p) => p.region.level));
+    const near = [...levels].flatMap((l) => regionsNear(l === 'country' ? regions.countries : regions.states, box, ids));
+    return { scale: picks[0]!.region.scale, polys: near.flatMap((r) => r.polys) };
+  }, [regions, box, picks]);
+  const share = useMemo(() => (geo && box && !boxProblem ? keptShare(geo, box, within) : 1), [geo, box, boxProblem, within]);
+  const spacing = box && !boxProblem ? spacingFor(box, target / share) : null;
+  const total = box && spacing ? Math.round(gridSize(box, spacing) * share) : 0;
+
+  /** Name the map after the picks, unless the user typed a name of their own. */
+  const autoName = useRef('');
+  const namePicks = (next: readonly RegionPick[]) => {
+    const own = name.trim() !== '' && name !== autoName.current && !PRESETS.some((p) => p.name === name);
+    if (own) return;
+    const names = next.map((p) => p.region.name);
+    const n =
+      names.length === 0
+        ? ''
+        : names.length === 1
+          ? names[0]!
+          : names.length === 2
+            ? `${names[0]} and ${names[1]}`
+            : `${names[0]}, ${names[1]} and more`;
+    autoName.current = n;
+    setName(n);
+  };
+  const pickAt = (at: { lat: number; lon: number }) => {
+    if (!regions) return;
+    const region = regionAt(level === 'country' ? regions.countries : regions.states, at.lat, at.lon);
+    if (!region) return;
+    const next = picks.some((p) => p.region.id === region.id)
+      ? picks.filter((p) => p.region.id !== region.id)
+      : [...picks, { region, parts: regionParts(region, at) }];
+    setPicks(next);
+    namePicks(next);
+    const around = boxAround(next);
+    if (around) setBox(around);
+  };
+  const unpick = (id: string) => {
+    const next = picks.filter((p) => p.region.id !== id);
+    setPicks(next);
+    namePicks(next);
+    const around = boxAround(next);
+    if (around) setBox(around);
+  };
+  const pickLabel = (r: RegionPick['region']) =>
+    r.level === 'country' ? r.name : `${r.name}, ${regions?.countryName.get(r.country) ?? r.country}`;
   const riverRank = riverChoice || (spacing ? defaultRiverRank(spacing) : 12);
 
   const pickPreset = (i: number) => {
@@ -343,6 +432,8 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
         climate,
         relief,
         riverRank,
+        within,
+        without,
         ...(autoCities ? {} : { cities }),
       });
       if (result.warnings.length + warnings.length > 0) {
@@ -371,13 +462,16 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
     <div className="editor">
       <div className="ed-board">
         {geo ? (
-          <WorldMap geo={geo} box={box} onBox={setBox} tool={tool} flyKey={fly} />
+          <WorldMap geo={geo} box={box} onBox={setBox} tool={tool} flyKey={fly} picks={picks} onPick={pickAt} />
         ) : (
           <div className="ed-loading">{geoError ?? 'Loading the world map…'}</div>
         )}
         <div className="ed-toolbar">
           <button type="button" className={tool === 'draw' ? '' : 'secondary'} onClick={() => setTool('draw')}>
             Draw region
+          </button>
+          <button type="button" className={tool === 'pick' ? '' : 'secondary'} onClick={() => setTool('pick')}>
+            Pick countries or states
           </button>
           <button type="button" className={tool === 'move' ? '' : 'secondary'} onClick={() => setTool('move')}>
             Move map
@@ -420,6 +514,63 @@ function NewMap({ onStart, onClose }: { onStart: (d: EditDoc, savedAs?: string |
                   />
                 </label>
               ))}
+            </div>
+          )}
+          {(tool === 'pick' || picks.length > 0) && (
+            <div className="ed-picks">
+              <div className="seg" role="radiogroup" aria-label="Pick">
+                {(
+                  [
+                    ['state', 'States and provinces'],
+                    ['country', 'Countries'],
+                  ] as const
+                ).map(([l, label]) => (
+                  <button
+                    key={l}
+                    type="button"
+                    role="radio"
+                    aria-checked={level === l}
+                    className={level === l ? '' : 'secondary'}
+                    onClick={() => {
+                      setLevel(l);
+                      setTool('pick');
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {regionsError ? (
+                <p className="notice">{regionsError}</p>
+              ) : !regions ? (
+                <p className="hint">Loading country and state outlines…</p>
+              ) : picks.length === 0 ? (
+                <p className="hint">
+                  Tap {level === 'country' ? 'countries' : 'states or provinces'} on the map. Only their land gets
+                  mileposts; tap again to drop one.
+                </p>
+              ) : (
+                <>
+                  <ul className="ed-pick-list">
+                    {picks.map((p) => (
+                      <li key={p.region.id}>
+                        <span>{pickLabel(p.region)}</span>
+                        <button
+                          type="button"
+                          className="ghost"
+                          aria-label={`Drop ${p.region.name}`}
+                          onClick={() => unpick(p.region.id)}
+                        >
+                          ✕
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <button type="button" className="secondary" onClick={() => setPicks([])}>
+                    Use the whole box again
+                  </button>
+                </>
+              )}
             </div>
           )}
           {boxProblem && <p className="notice">{boxProblem[0]!.toUpperCase() + boxProblem.slice(1)}.</p>}

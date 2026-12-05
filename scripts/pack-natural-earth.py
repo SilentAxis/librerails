@@ -4,7 +4,8 @@
 Pack Natural Earth data (public domain, https://www.naturalearthdata.com) into
 packages/web/public/geo/world.json, the geography the map editor builds
 real-world boards from, and packages/web/public/geo/rivers.json, the detailed
-rivers it adds when it has them.
+rivers it adds when it has them, and packages/web/public/geo/regions.json,
+the country and state or province outlines a map can be cut to.
 
 Download these GeoJSON files (for example from
 https://github.com/nvkelso/natural-earth-vector/tree/master/geojson) into one
@@ -19,7 +20,9 @@ folder, then run:
   ne_10m_rivers_europe, ne_10m_rivers_australia (the rivers.json files; any
   that are missing are left out)
 
-rivers.json is written beside world.json. Each river line keeps Natural
+  ne_50m_admin_0_countries, ne_10m_admin_1_states_provinces (regions.json)
+
+rivers.json and regions.json are written beside world.json. Each river line keeps Natural
 Earth's scale rank (0 for the biggest rivers, up to 12 for the small ones in
 the regional files), so the editor can choose how many to draw.
 
@@ -100,3 +103,58 @@ rdoc = {
 rs = json.dumps(rdoc, separators=(',', ':'))
 open(os.path.join(os.path.dirname(out), 'rivers.json'), 'w', encoding='utf8').write(rs)
 print(len(rs), {'rivers': len(detail)})
+
+# Countries and states or provinces, to cut a map to. Outlines are thinned
+# (Douglas-Peucker, in packed units) to keep the file small.
+def thin(pts, tol):
+    n = len(pts) // 2
+    if n <= 4: return pts
+    keep = [False] * n
+    keep[0] = keep[n - 1] = True
+    stack = [(0, n - 1)]
+    while stack:
+        a, b = stack.pop()
+        ax, ay, bx, by = pts[2*a], pts[2*a+1], pts[2*b], pts[2*b+1]
+        dx, dy = bx - ax, by - ay
+        L = (dx*dx + dy*dy) ** 0.5
+        far, fi = -1, -1
+        for i in range(a + 1, b):
+            px, py = pts[2*i], pts[2*i+1]
+            d = abs(dx*(ay-py) - dy*(ax-px)) / L if L else ((px-ax)**2 + (py-ay)**2) ** 0.5
+            if d > far: far, fi = d, i
+        if fi >= 0 and far > tol:
+            keep[fi] = True
+            stack += [(a, fi), (fi, b)]
+    out = []
+    for i in range(n):
+        if keep[i]: out += pts[2*i:2*i+2]
+    return out
+def outline(f, tol):
+    out = []
+    for rings in polys([f]):
+        rs = [thin(r, tol) for r in rings]
+        rs = [r for r in rs if len(r) >= 8]
+        if rs: out.append(rs)
+    return out
+if all(os.path.exists(os.path.join(src, n + '.geojson')) for n in ('ne_50m_admin_0_countries', 'ne_10m_admin_1_states_provinces')):
+    countries, states = [], []
+    for f in load('ne_50m_admin_0_countries'):
+        p = f['properties']
+        o = outline(f, 1)
+        if o: countries.append([p['NAME'], p['ADM0_A3'], o])
+    for f in load('ne_10m_admin_1_states_provinces'):
+        p = f['properties']
+        o = outline(f, 1.5)
+        if o and p.get('name'): states.append([p['name'], p.get('adm0_a3') or '', p.get('type_en') or '', o])
+    countries.sort(key=lambda c: c[0]); states.sort(key=lambda c: (c[1], c[0]))
+    gdoc = {
+        'source': 'Natural Earth (public domain), naturalearthdata.com; packed by LibreRails',
+        'scale': Q,
+        'countries': countries,
+        'states': states,
+    }
+    gs = json.dumps(gdoc, separators=(',', ':'), ensure_ascii=False)
+    open(os.path.join(os.path.dirname(out), 'regions.json'), 'w', encoding='utf8').write(gs)
+    print(len(gs), {'countries': len(countries), 'states': len(states)})
+else:
+    print('no country or state outlines (regions.json left as it is)')

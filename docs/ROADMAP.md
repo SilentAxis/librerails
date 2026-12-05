@@ -92,6 +92,9 @@ with tests.
   so gentle country shows its own hills (a choice; world-standard hills are
   still there), and detailed rivers, with more of them the closer the
   mileposts are (or as many as you choose).
+- ✅ Cut a real-region map to countries or states: tap them on the world map
+  (Michigan gives both peninsulas and nothing of its neighbours); land
+  outside gets no mileposts or cities, the sea around is kept.
 - ✅ More terrain: hot desert, cold desert and tundra. Real-region maps get
   them from our own table of the world's deserts and the Arctic tree line;
   the editor can paint them anywhere. Classic rules price deserts like clear
