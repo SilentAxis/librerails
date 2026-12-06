@@ -5,7 +5,7 @@
 // CC-BY-SA-4.0). A map may use any other name too: these are only the ones
 // the regional table below draws from, so a map made from it reads the same.
 
-export type GoodsCategory = 'crops' | 'livestock' | 'food' | 'forest' | 'mining' | 'energy' | 'industry';
+export type GoodsCategory = 'crops' | 'livestock' | 'food' | 'forest' | 'mining' | 'energy' | 'industry' | 'services';
 
 export interface GoodsInfo {
   readonly name: string;
@@ -32,6 +32,7 @@ export const GOODS: readonly GoodsInfo[] = [
   ...group('industry', [
     'Steel', 'Aluminum', 'Machinery', 'Cars', 'Chemicals', 'Textiles', 'Electronics', 'Aircraft', 'Ships',
   ]),
+  ...group('services', ['Finance']),
 ];
 
 const BY_NAME = new Map(GOODS.map((g) => [g.name, g]));

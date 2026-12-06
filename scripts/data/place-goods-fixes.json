@@ -1,0 +1,4 @@
+{
+"_about": "Hand corrections to place-goods.json, where reading the Wikipedia article picks the wrong goods. Key: name|country|state, as there.",
+"Toronto|Canada|Ontario": ["Cars", "Finance"]
+}

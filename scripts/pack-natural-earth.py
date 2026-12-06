@@ -29,7 +29,8 @@ Earth's scale rank (0 for the biggest rivers, up to 12 for the small ones in
 the regional files), so the editor can choose how many to draw.
 
 Places get the goods in scripts/data/place-goods.json (made by
-scripts/fetch-place-goods.py from Wikipedia) when it is there.
+scripts/fetch-place-goods.py from Wikipedia) when it is there, with the hand
+corrections in scripts/data/place-goods-fixes.json taking their place.
 
 Coordinates are rounded to 0.01 degree (about 1 km) and stored as integers.
 """
@@ -78,6 +79,11 @@ places.sort(key=lambda x: -x[3])
 goods_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'place-goods.json')
 if os.path.exists(goods_file):
     goods = json.load(open(goods_file, encoding='utf8'))
+    # Hand corrections, where an article's wording misleads the reading.
+    fixes_file = os.path.join(os.path.dirname(goods_file), 'place-goods-fixes.json')
+    if os.path.exists(fixes_file):
+        fixes = json.load(open(fixes_file, encoding='utf8'))
+        goods.update({k: v for k, v in fixes.items() if not k.startswith('_')})
     for pl in places:
         g = goods.get(f'{pl[0]}|{pl[4]}|{pl[5]}')
         if g: pl.append(g)
