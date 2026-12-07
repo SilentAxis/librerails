@@ -7,8 +7,8 @@
  * the water when the map is saved for games.
  */
 
-import type { Board, Coord, Terrain } from '@librerails/core';
-import { coordKey, neighbors, RULESETS, trackLinkBlocked } from '@librerails/core';
+import type { Board, Coord, Terrain, UnreachableCity } from '@librerails/core';
+import { coordKey, neighbors, RULESETS, trackLinkBlocked, unreachableCities } from '@librerails/core';
 import {
   forPlay,
   GeoGrid,
@@ -171,6 +171,39 @@ export interface MapCheck {
   /** Problems that stop the map from being played. */
   readonly errors: string[];
   readonly warnings: string[];
+  /** Cities no track can reach under some rules; `severity: 'error'` ones the deck asks for. */
+  readonly unreachable: UnreachableCity[];
+}
+
+/**
+ * Cities track can never reach under any of the published rules, each once
+ * (the first rules that find it give the reason).
+ */
+export function unreachableOnMap(board: Board): UnreachableCity[] {
+  const seen = new Map<string, UnreachableCity>();
+  for (const rules of RULESETS) {
+    for (const u of unreachableCities(board, rules)) {
+      const k = coordKey(u.coord);
+      if (!seen.has(k)) seen.set(k, u);
+    }
+  }
+  return [...seen.values()];
+}
+
+/** "A", "A and B", "A, B and C". */
+function listNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The error that stops a map from being saved or downloaded: deck cities track cannot reach. */
+export function unreachableError(unreachable: readonly UnreachableCity[]): string | null {
+  const bad = unreachable.filter((u) => u.severity === 'error');
+  if (bad.length === 0) return null;
+  const why = [...new Set(bad.map((u) => u.reason))];
+  return (
+    `the deck asks for deliveries to ${listNames(bad.map((u) => u.name))}, but no track can reach ` +
+    `${bad.length === 1 ? 'it' : 'them'} (${why.join('; ')})`
+  );
 }
 
 /** Can this map be played, and is anything odd about it? */
@@ -193,6 +226,15 @@ export function checkMap(doc: EditDoc): MapCheck {
   const names = cityPosts.map((m) => m.city!.name);
   const twice = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
   if (twice.length > 0) warnings.push(`more than one milepost is called ${twice.join(', ')}`);
+
+  // Every city the deck can name must be one track can reach.
+  const unreachable = board ? unreachableOnMap(board) : [];
+  const cut = unreachableError(unreachable);
+  if (cut) errors.push(cut);
+  const quiet = unreachable.filter((u) => u.severity === 'warning');
+  if (quiet.length > 0) {
+    warnings.push(`no track can reach ${listNames(quiet.map((u) => u.name))} (no deliveries are asked for there)`);
+  }
 
   // Cities cut off over land: there are no ferries.
   if (board && cityPosts.length > 1) {
@@ -238,7 +280,7 @@ export function checkMap(doc: EditDoc): MapCheck {
       warnings.push(`${cut} cit${cut === 1 ? 'y is' : 'ies are'} on land not joined to the rest (no ferries yet)`);
     }
   }
-  return { errors, warnings };
+  return { errors, warnings, unreachable };
 }
 
 /** A file name and id from a map's name. */

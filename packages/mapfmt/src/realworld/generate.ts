@@ -523,15 +523,19 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
   }
   const mainland = massSize.indexOf(Math.max(...massSize));
 
-  // Cities: the most populous places first, each on the nearest land milepost.
+  // Cities: the most populous places first, each on the nearest milepost of
+  // the mainland. Track starts from major cities, which are all there, so a
+  // town anywhere else (an island, or a shore cut off by open water) could
+  // never be reached; a place nearer such land goes to the mainland milepost
+  // next to it if there is one, and is left off the map if not.
   const landCount = [...cells.values()].filter((c) => c.terrain !== 'water').length;
   const want = opts.cities ?? defaultCityCounts(landCount);
   const placed: { q: number; r: number; size: CitySize }[] = [];
   const names = new Set<string>();
   const got: Record<CitySize, number> = { major: 0, medium: 0, small: 0 };
-  /** The size a place gets: the biggest still wanted, but major only on the mainland. */
-  const sizeFor = (onMainland: boolean): CitySize | null =>
-    got.major < want.major && onMainland
+  /** The size a place gets: the biggest still wanted. */
+  const sizeFor = (): CitySize | null =>
+    got.major < want.major
       ? 'major'
       : got.medium < want.medium
         ? 'medium'
@@ -539,7 +543,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
           ? 'small'
           : null;
   const full = () => got.major >= want.major && got.medium >= want.medium && got.small >= want.small;
-  const nearestLand = (pl: Place): Cell | undefined => {
+  let offMainland = 0;
+  /** The nearest free land milepost to a place (within about a milepost), on the mainland only if asked. */
+  const nearestLand = (pl: Place, mainlandOnly: boolean): Cell | undefined => {
     const f = grid.fromLatLon(pl.lat, pl.lon);
     let best: Cell | undefined;
     let bestD = 1.01;
@@ -547,6 +553,7 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
       for (let dr = -2; dr <= 2; dr++) {
         const c = cells.get(key(Math.round(f.q) + dq, Math.round(f.r) + dr));
         if (!c || c.terrain === 'water' || c.city) continue;
+        if (mainlandOnly && landmass.get(key(c.q, c.r)) !== mainland) continue;
         const d = hexDist(c, f);
         if (d < bestD) {
           best = c;
@@ -560,9 +567,12 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     if (full()) break;
     // Places in a neighbour that was not picked stay off the map.
     if (inside && !inside.contains(pl.lat, pl.lon) && (outside?.contains(pl.lat, pl.lon) ?? true)) continue;
-    const cell = nearestLand(pl);
-    if (!cell) continue;
-    const size = sizeFor(landmass.get(key(cell.q, cell.r)) === mainland);
+    const cell = nearestLand(pl, true);
+    if (!cell) {
+      if (nearestLand(pl, false)) offMainland++;
+      continue;
+    }
+    const size = sizeFor();
     if (!size) continue;
     if (placed.some((p) => hexDist(p, cell) < Math.max(MIN_GAP[size], MIN_GAP[p.size]))) continue;
     const base = pl.name.replace(/\s+/g, ' ').trim();
@@ -576,6 +586,9 @@ export function generateRealMap(geo: GeoData, opts: RealMapOptions): RealMapResu
     cell.city = { name, size, produces, ...(size === 'major' ? { great: true } : {}) };
     placed.push({ q: cell.q, r: cell.r, size });
     got[size]++;
+  }
+  if (offMainland > 0) {
+    warnings.push(`${offMainland} place(s) on land track cannot reach from the major cities left off the map`);
   }
   if (got.major + got.medium + got.small < want.major + want.medium + want.small) {
     warnings.push(
