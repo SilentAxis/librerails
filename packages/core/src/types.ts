@@ -123,6 +123,8 @@ export interface TrackSegment {
   readonly a: Coord;
   readonly b: Coord;
   readonly owner: PlayerId;
+  /** What the owner paid to build it (bridge included); older saves leave it out. */
+  readonly cost?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -198,6 +200,11 @@ export interface Player {
   readonly train: Train;
   /** Derailed: the train misses its next move. */
   readonly derailed?: boolean;
+  /**
+   * Out of the game: stranded on rivals' track, unable to pay the fee even
+   * after selling all their own track. They take no more turns and cannot win.
+   */
+  readonly out?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

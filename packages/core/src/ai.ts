@@ -26,6 +26,7 @@ import { coordKey, neighbors, segmentKey } from './grid.js';
 import { trackLinkBlocked, trackLinkCost } from './crossings.js';
 import { buildCostInto, trainUpgradeCost } from './ruleset.js';
 import { cityEntryError, greatCitiesConnected, greatCitiesNeeded, reduce, wealthGoal } from './reduce.js';
+import { suggestTrackSale } from './stranded.js';
 import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
 
 /* ------------------------------------------------------------------ */
@@ -627,6 +628,13 @@ export function chooseBotAction(state: GameState, level: BotLevel = 'normal'): A
   if (state.winner) return null;
   const me = state.players[state.turn.player];
   if (!me) return null;
+  // Stranded on rivals' track without the fee: sell track to raise it.
+  const sale = suggestTrackSale(state, me.id);
+  if (sale) {
+    const a: Action = { type: 'SELL_TRACK', player: me.id, segments: sale.map(({ a, b }) => ({ a, b })) };
+    if (legal(state, a)) return a;
+  }
+
   const v = makeView(state, me, level);
   const plan = choosePlan(v);
 

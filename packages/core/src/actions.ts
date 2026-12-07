@@ -17,6 +17,11 @@ export type Action =
   /** Instead of a turn: discard the whole hand, draw a new one, and end the turn. */
   | { readonly type: 'DISCARD_HAND'; readonly player: PlayerId }
   | { readonly type: 'UPGRADE_TRAIN'; readonly player: PlayerId; readonly tier: number }
+  /**
+   * Stranded on rivals' track without the fee: tear up some of your own track
+   * for half what it cost (the total rounded down), to raise the fee.
+   */
+  | { readonly type: 'SELL_TRACK'; readonly player: PlayerId; readonly segments: readonly { readonly a: Coord; readonly b: Coord }[] }
   | { readonly type: 'END_PHASE'; readonly player: PlayerId };
 
 export type ActionType = Action['type'];

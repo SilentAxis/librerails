@@ -9,6 +9,9 @@ import {
   milepostAt,
   reduce,
   sameCoord,
+  strandedFee,
+  suggestTrackSale,
+  trackSaleValue,
   trainUpgradeCost,
   turnPhases,
   wealthGoal,
@@ -458,8 +461,34 @@ function TrainPanel({
       )
     : [];
 
+  const fee = myTurn ? strandedFee(game, me.id) : null;
+  const sale = fee !== null ? suggestTrackSale(game, me.id) : null;
+  const sell: Action | null = sale && { type: 'SELL_TRACK', player: me.id, segments: sale.map(({ a, b }) => ({ a, b })) };
+
   return (
     <div className="stack">
+      {me.out && <p className="notice">You are out of the game: stranded on other players' track without the fee.</p>}
+      {fee !== null && (
+        <div className="notice stack">
+          <span>
+            Stranded: every way on is other players' track, and you need ${fee} to use it. Sell some of your own track for
+            half what it cost.
+          </span>
+          {sale && sell && (
+            <button
+              type="button"
+              disabled={!allowed(game, sell)}
+              onClick={() => {
+                const n = `${sale.length} segment${sale.length === 1 ? '' : 's'}`;
+                const msg = `Tear up ${n} of your track for $${trackSaleValue(game, sale)}? Loose ends and the cheapest track go first.`;
+                if (window.confirm(msg)) conn.intent(sell);
+              }}
+            >
+              Sell {sale.length} segment{sale.length === 1 ? '' : 's'} for ${trackSaleValue(game, sale)}
+            </button>
+          )}
+        </div>
+      )}
       <div className="stat-grid">
         <div>
           <div className="muted">Cash</div>
@@ -658,6 +687,7 @@ function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; 
               <span className="badge bot">computer · {conn.room?.seats.find((x) => x.id === p.id)?.botLevel ?? 'normal'}</span>
             )}
             {conn.seats.includes(p.id) && <span className="badge mine">you</span>}
+            {p.out && <span className="badge out">out</span>}
             {!bots.has(p.id) && <span className={`dot ${connected.get(p.id) ? 'connected' : 'disconnected'}`} />}
           </div>
           <div className="stats">

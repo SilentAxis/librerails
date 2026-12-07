@@ -7,6 +7,7 @@ import { areAdjacent, coordKey, milepostAt, sameCoord, segmentKey } from './grid
 import { buildCostInto, isTrainUpgrade, trainUpgradeCost, turnPhases } from './ruleset.js';
 import { trackLinkBlocked, trackLinkCost } from './crossings.js';
 import { buildBlocked, cargoBlocked, drawContract, entryBlocked, onTurnStart, stepCost } from './disasters.js';
+import { cannotRaiseFee, strandedFee, trackSaleValue } from './stranded.js';
 
 export type ReduceResult =
   | { readonly ok: true; readonly state: GameState }
@@ -100,7 +101,7 @@ export function wealthGoal(state: GameState): number {
 }
 
 function meetsWinCondition(state: GameState, p: Player): boolean {
-  return greatCitiesConnected(state, p.id) >= greatCitiesNeeded(state) && p.cash >= wealthGoal(state);
+  return !p.out && greatCitiesConnected(state, p.id) >= greatCitiesNeeded(state) && p.cash >= wealthGoal(state);
 }
 
 /** First player (if any) who satisfies the win condition. */
@@ -159,6 +160,12 @@ function advanceTurn(state: GameState): GameState {
   if (s.ruleset.equalTurns && actor && meetsWinCondition(s, actor) && !(s.finishers ?? []).includes(actor.id)) {
     s = { ...s, finishers: [...(s.finishers ?? []), actor.id] };
   }
+  return enterTurn(nextSeat(s));
+}
+
+/** Move to the next seat, settling the round when it is over. */
+function nextSeat(state: GameState): GameState {
+  let s = state;
   const round = roundOf(s.turn);
   const seq = seqOf(s) + 1;
   if (seq < s.players.length) return onTurnStart({ ...s, turn: startTurn(s, round, seq) });
@@ -173,6 +180,26 @@ function advanceTurn(state: GameState): GameState {
     s = { ...s, finishers: [], wealthGoalRaise: (s.wealthGoalRaise ?? 0) + (s.ruleset.winTieRaise ?? 0) };
   }
   return onTurnStart({ ...s, turn: startTurn(s, round + 1, 0) });
+}
+
+/**
+ * Start the turn of the player on turn: one stranded beyond rescue is out of
+ * the game; players who are out are passed over; the last one left wins.
+ */
+function enterTurn(state: GameState): GameState {
+  let s = state;
+  for (let guard = 0; guard <= 2 * s.players.length + 1 && !s.winner; guard++) {
+    const p = currentPlayer(s);
+    if (!p) return s;
+    if (!p.out && cannotRaiseFee(s, p.id)) {
+      s = { ...s, players: updatePlayer(s.players, p.id, (x) => ({ ...x, out: true })) };
+    }
+    const left = s.players.filter((x) => !x.out);
+    if (s.players.length > 1 && left.length === 1) return { ...s, winner: left[0]!.id };
+    if (left.length === 0 || !currentPlayer(s)!.out) return s;
+    s = nextSeat(s);
+  }
+  return s;
 }
 
 /* ------------------------------------------------------------------ */
@@ -217,6 +244,8 @@ function dispatch(state: GameState, actor: Player, action: Action): ReduceResult
       return endPhase(state);
     case 'DISCARD_HAND':
       return discardHand(state, actor);
+    case 'SELL_TRACK':
+      return sellTrack(state, actor, action);
     default: {
       const _exhaustive: never = action;
       return err(`unknown action: ${String(_exhaustive)}`);
@@ -288,7 +317,7 @@ function buildTrack(
   }
   if (actor.cash < cost) return err('insufficient cash to build');
 
-  const seg: TrackSegment = { a: action.a, b: action.b, owner: actor.id };
+  const seg: TrackSegment = { a: action.a, b: action.b, owner: actor.id, cost };
   const players = updatePlayer(state.players, actor.id, (p) => ({ ...p, cash: p.cash - cost }));
 
   return ok(
@@ -397,7 +426,7 @@ function moveTrain(
     const next = action.path[i]!;
     const owner = ownerOf.get(segmentKey(pos, next));
     if (owner === undefined) return err('there is no track there');
-    if (owner !== actor.id) {
+    if (owner !== actor.id && !state.players.find((p) => p.id === owner)?.out) {
       if (fee === undefined) return err('you can only move along your own track');
       if (!rented.includes(owner)) {
         if (cash < fee) return err(`you need $${fee} to use another player's track`);
@@ -431,6 +460,29 @@ function moveTrain(
     ...state,
     players,
     turn: { ...state.turn, movedThisTurn: state.turn.movedThisTurn + steps, rented },
+  });
+}
+
+/** Stranded without the fee: tear up own track for half what it cost. */
+function sellTrack(
+  state: GameState,
+  actor: Player,
+  action: Extract<Action, { type: 'SELL_TRACK' }>,
+): ReduceResult {
+  const fee = strandedFee(state, actor.id);
+  if (fee === null) return err("you can only sell track when your train is stuck on other players' track without the fee");
+  if (action.segments.length === 0) return err('choose some track to sell');
+  const keys = new Set(action.segments.map((s) => segmentKey(s.a, s.b)));
+  if (keys.size !== action.segments.length) return err('a segment is listed twice');
+  const sold = state.track.filter((t) => keys.has(segmentKey(t.a, t.b)));
+  if (sold.length !== keys.size) return err('there is no track there');
+  if (sold.some((t) => t.owner !== actor.id)) return err('you can only sell your own track');
+  const refund = trackSaleValue(state, sold);
+  if (refund <= 0) return err('that track is worth less than $1: sell more at once');
+  return ok({
+    ...state,
+    track: state.track.filter((t) => !keys.has(segmentKey(t.a, t.b))),
+    players: updatePlayer(state.players, actor.id, (p) => ({ ...p, cash: p.cash + refund })),
   });
 }
 

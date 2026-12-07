@@ -119,6 +119,7 @@ input, select {
 .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--line); margin-left: 6px; }
 .badge.mine { background: #12324f; color: var(--accent); }
 .badge.bot { background: #2d2342; color: #c9a7ff; }
+.badge.out { background: #3b1616; color: #ff9a9a; }
 .phase { text-transform: capitalize; color: var(--accent); font-weight: 600; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
