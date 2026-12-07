@@ -12,4 +12,5 @@ export * from './demand.js';
 export * from './ai.js';
 export * from './crossings.js';
 export * from './disasters.js';
+export * from './stranded.js';
 export * from './reachability.js';
