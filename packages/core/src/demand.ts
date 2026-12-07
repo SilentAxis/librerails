@@ -178,6 +178,22 @@ export function payoutFor(board: Board, commodity: string, city: string, setting
 }
 
 /**
+ * Every city a game's deck on this board could ask for deliveries to: the
+ * cities named on the map's own cards, and, when cards are generated, every
+ * city a generated offer could name (any city that lacks some good made
+ * elsewhere on the map).
+ */
+export function deckCities(board: Board): Set<string> {
+  const out = new Set<string>();
+  const written = board.demand?.cards ?? [];
+  for (const card of written) for (const o of card.offers) out.add(o.city);
+  if (written.length === 0 || board.demand?.generate) {
+    for (const c of haulsByCommodity(board)) for (const h of c.hauls) out.add(h.city);
+  }
+  return out;
+}
+
+/**
  * The deck a game on this board starts with: the map's own cards, generated
  * ones, or both, as the map's card set says. `defaultSize` is used when the
  * map does not give a size.
