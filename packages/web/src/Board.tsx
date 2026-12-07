@@ -57,6 +57,8 @@ export interface BoardProps {
   readonly underlay?: BoardUnderlay | null;
   /** Points to mark with a cross, in world units (pins while lining up a picture). */
   readonly marks?: readonly Point[];
+  /** Mileposts to flag as a problem (map editor: cities track cannot reach); `severe` ones in red. */
+  readonly flags?: readonly BoardFlag[];
   /** When set, a tap anywhere reports its world point here instead of picking a milepost. */
   readonly onWorldTap?: ((w: Point) => void) | null;
 }
@@ -66,6 +68,13 @@ export interface BoardUnderlay {
   /** Picture pixels → world units, as a canvas transform. */
   readonly m: readonly [number, number, number, number, number, number];
   readonly opacity: number;
+}
+
+export interface BoardFlag {
+  readonly at: Coord;
+  readonly severe: boolean;
+  /** A short label drawn under the milepost. */
+  readonly label: string;
 }
 
 export interface BoardFocus {
@@ -258,6 +267,7 @@ export function Board(props: BoardProps) {
     props.selected,
     props.underlay,
     props.marks,
+    props.flags,
     mode,
   ]);
 
@@ -789,6 +799,8 @@ function draw(
     ctx.stroke();
   }
 
+  if (p.flags?.length) drawFlags(ctx, p.flags, toW, px, layout === 'flat');
+
   for (const [i, w] of (p.marks ?? []).entries()) {
     const r = px(11);
     ctx.beginPath();
@@ -802,6 +814,36 @@ function draw(
     ctx.strokeStyle = i % 2 === 0 ? '#ff5d8f' : '#4dffb8';
     ctx.lineWidth = px(2);
     ctx.stroke();
+  }
+}
+
+/** A thick ring round each flagged milepost, with its label below, sized in screen pixels. */
+function drawFlags(
+  ctx: CanvasRenderingContext2D,
+  flags: readonly BoardFlag[],
+  toW: (c: Coord) => Point,
+  px: (n: number) => number,
+  flat: boolean,
+): void {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 ${px(12)}px system-ui, sans-serif`;
+  for (const f of flags) {
+    const w = toW(f.at);
+    const color = f.severe ? '#ff4d4d' : '#ffb020';
+    hexPath(ctx, w, Math.max(HEX_SIZE * 1.15, px(16)), flat);
+    ctx.strokeStyle = '#05070a';
+    ctx.lineWidth = px(6);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = px(3);
+    ctx.stroke();
+    const y = w.y + Math.max(HEX_SIZE * 1.15, px(16)) + px(3);
+    ctx.lineWidth = px(3);
+    ctx.strokeStyle = '#0b0e13';
+    ctx.fillStyle = color;
+    ctx.strokeText(f.label, w.x, y);
+    ctx.fillText(f.label, w.x, y);
   }
 }
 

@@ -53,7 +53,7 @@ describe('map edits', () => {
     doc = paintTerrain(doc, doc.mileposts.map((m) => ({ q: m.q, r: m.r })), 'plain');
     doc = setCity(doc, { q: 1, r: 1 }, city('Ash', ['Coal'], 'major'));
     doc = setCity(doc, { q: 7, r: 1 }, city('Birch', ['Wool']));
-    expect(checkMap(doc)).toEqual({ errors: [], warnings: [] });
+    expect(checkMap(doc)).toEqual({ errors: [], warnings: [], unreachable: [] });
     doc = { ...doc, demand: { cards: [{ id: 'c1', offers: [{ commodity: 'Coal', city: 'Birch', payout: 9 }] }] } };
     expect(checkMap(doc).errors).toEqual([]);
     doc = setCity(doc, { q: 7, r: 1 }, null);
@@ -68,7 +68,15 @@ describe('map edits', () => {
     doc = setCity(doc, { q: 1, r: 1 }, city('Ash', ['Coal'], 'major'));
     doc = setCity(doc, { q: 7, r: 1 }, city('Birch', ['Wool']));
     expect(checkMap(doc).warnings.join()).toMatch(/not joined/);
-    expect(checkMap(doc).errors).toEqual([]);
+    // The generated deck sends coal to Birch, which no track from Ash can reach.
+    expect(checkMap(doc).errors).toEqual([
+      'the deck asks for deliveries to Birch, but no track can reach it (it is cut off from every major city)',
+    ]);
+    expect(checkMap(doc).unreachable.map((u) => [u.name, u.severity])).toEqual([['Birch', 'error']]);
+    // A card set that never names Birch: only a warning.
+    const written = { ...doc, demand: { cards: [{ id: 'c1', offers: [{ commodity: 'Wool', city: 'Ash', payout: 9 }] }] } };
+    expect(checkMap(written).errors).toEqual([]);
+    expect(checkMap(written).warnings.join()).toMatch(/no track can reach Birch/);
     // Two great cities a sea apart: nobody could ever win.
     doc = setCity(doc, { q: 7, r: 1 }, { ...city('Birch', ['Wool'], 'major'), great: true });
     doc = setCity(doc, { q: 1, r: 1 }, { ...city('Ash', ['Coal'], 'major'), great: true });
