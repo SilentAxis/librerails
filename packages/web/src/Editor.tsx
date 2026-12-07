@@ -54,7 +54,7 @@ import {
   type RiverDetail,
   type TileFetcher,
 } from '@librerails/mapfmt';
-import { Board, type BoardFocus } from './Board';
+import { Board, type BoardFlag, type BoardFocus } from './Board';
 import { BoardIndex, toWorld, type Point } from './geometry';
 import {
   blankMap,
@@ -70,6 +70,7 @@ import {
   placeOf,
   setCity,
   slug,
+  unreachableError,
   viewBoard,
   type EditDoc,
 } from './mapEdit';
@@ -1010,6 +1011,15 @@ function EditMap(props: EditProps) {
   );
 
   const check = useMemo(() => checkMap(doc), [doc]);
+  const flags = useMemo<BoardFlag[]>(
+    () =>
+      check.unreachable.map((u) => ({
+        at: u.coord,
+        severe: u.severity === 'error',
+        label: u.severity === 'error' ? `${u.name}: no track can reach` : `${u.name}: unreachable`,
+      })),
+    [check],
+  );
   const goTo = (c: Coord) => {
     setSelected(c);
     setFocus({ at: c, key: `${c.q},${c.r}/${Date.now()}` });
@@ -1033,6 +1043,7 @@ function EditMap(props: EditProps) {
           focus={focus}
           underlay={underlay}
           marks={marks}
+          flags={flags}
           onWorldTap={pinning ? onPinTap : null}
         />
         {pinning && (
@@ -1141,6 +1152,7 @@ function EditMap(props: EditProps) {
               doc={doc}
               commit={commit}
               check={check}
+              onPick={goTo}
               onNew={props.onNew}
               onClose={props.onClose}
               serverId={props.serverId}
@@ -1666,6 +1678,8 @@ function MapTab(props: {
   doc: EditDoc;
   commit: (d: EditDoc) => void;
   check: ReturnType<typeof checkMap>;
+  /** Show a milepost on the board. */
+  onPick: (c: Coord) => void;
   onNew: () => void;
   onClose: () => void;
   serverId: string | null;
@@ -1721,7 +1735,10 @@ function MapTab(props: {
   useEffect(() => setName(doc.name), [doc.name]);
   const land = doc.mileposts.filter((m) => m.terrain !== 'water').length;
 
+  // Deliveries the deck asks for at cities track cannot reach: the file is not fit to share either.
+  const cutOff = unreachableError(check.unreachable);
   const download = () => {
+    if (cutOff) return;
     const file = forPlay(doc);
     const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1764,6 +1781,28 @@ function MapTab(props: {
           ))}
         </ul>
       )}
+      {check.unreachable.length > 0 && (
+        <>
+          <h3>Cities track cannot reach</h3>
+          <p className="hint">
+            Marked on the board. Join each to a major city with land track can be built on, move it, or take it off
+            the cards. Tap one to go to it.
+          </p>
+          <ul className="ed-list">
+            {check.unreachable.map((u) => (
+              <li key={`${u.coord.q},${u.coord.r}`}>
+                <button type="button" className="ghost ed-row" onClick={() => props.onPick(u.coord)}>
+                  <span className={`badge ${u.severity === 'error' ? 'bad' : 'warn'}`}>
+                    {u.severity === 'error' ? 'on the cards' : 'not on the cards'}
+                  </span>
+                  <span className="grow">{u.name}</span>
+                  <span className="muted">{u.reason}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {check.errors.length === 0 && <p className="hint">Ready to play.</p>}
       <h3>On this server</h3>
       <p className="hint">
@@ -1802,9 +1841,10 @@ function MapTab(props: {
         </button>
       )}
       <h3>File</h3>
-      <button type="button" className="secondary" onClick={download}>
+      <button type="button" className="secondary" disabled={cutOff !== null} onClick={download}>
         Download map file
       </button>
+      {cutOff && <p className="notice">Can’t download yet: {cutOff}.</p>}
       <p className="hint">Your work is kept in this browser as you go. Download the file to keep a copy of your own.</p>
       <button type="button" className="secondary" onClick={props.onNew}>
         New map…

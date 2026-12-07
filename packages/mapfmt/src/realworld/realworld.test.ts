@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { describe, expect, it } from 'vitest';
+import { CLASSIC_RULESET, unreachableCities } from '@librerails/core';
 import { parseLrMap } from '../lrmap.js';
 import { decodeTerrarium, loadElevation, tilesFor, tileXY, zoomFor } from './elevation.js';
 import type { GeoData } from './geodata.js';
@@ -195,10 +196,27 @@ describe('generateRealMap', () => {
       land: [[square(-10, 0, 10, 10)], [square(-11, -1.9, -7, -0.6)]],
       places: [['Offshore', -1.2, -9, 9_000_000, 'Islandia', 'South'], ...geo.places],
     };
-    const { map } = generateRealMap(twoIslands, { ...opts, box: { ...box, south: -2.5 }, cities: { major: 2, medium: 1, small: 1 } });
-    const off = map.mileposts.find((m) => m.city?.name === 'Offshore');
-    expect(off?.city?.size).toBe('medium');
+    const { map, warnings } = generateRealMap(twoIslands, { ...opts, box: { ...box, south: -2.5 }, cities: { major: 2, medium: 1, small: 1 } });
+    // Track starts from major cities, so a town on the other island could never be reached: it is left off.
+    expect(map.mileposts.some((m) => m.city?.name === 'Offshore')).toBe(false);
+    expect(warnings.some((w) => w.includes('left off the map'))).toBe(true);
     expect(map.mileposts.filter((m) => m.city?.size === 'major').map((m) => m.city!.name)).toContain('Big');
+    const board = parseLrMap(forPlay(map));
+    expect(unreachableCities(board, CLASSIC_RULESET)).toEqual([]);
+  });
+
+  it('puts a shore town on the mainland side of water that blocks track', () => {
+    // An island across a channel too wide to bridge; the town is a little nearer the island.
+    const strait: GeoData = {
+      ...geo,
+      land: [[square(-10, 0, 10, 10)], [square(-10, -1, 10, -0.1)]],
+      places: [['Big', 5, -6, 5_000_000, 'Islandia', 'West'], ['Shore', -0.1, -2, 900_000, 'Islandia', 'South']],
+    };
+    const { map } = generateRealMap(strait, { ...opts, box: { ...box, south: -3 }, cities: { major: 1, medium: 1, small: 0 } });
+    const board = parseLrMap(forPlay(map));
+    const shore = board.mileposts.find((m) => m.city?.name === 'Shore')!;
+    expect(new GeoGrid(map.geo!).toLatLon(shore.coord.q, shore.coord.r).lat).toBeGreaterThan(0);
+    expect(unreachableCities(board, CLASSIC_RULESET)).toEqual([]);
   });
 
   it('draws coast, lake, river and border lines inside the board', () => {
