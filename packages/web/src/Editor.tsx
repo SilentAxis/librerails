@@ -74,7 +74,7 @@ import {
   viewBoard,
   type EditDoc,
 } from './mapEdit';
-import { deleteMap, fetchMap, listMaps, ownsMap, saveMap, type ServerMapInfo } from './savedMaps';
+import { deleteMap, fetchMap, listMaps, ownedMaps, ownsMap, replaceMap, saveMap, type ServerMapInfo } from './savedMaps';
 import { apply, fitTransform, loadPicture, storePicture, twoPinTransform, unapply, type Affine } from './trace';
 import { WorldMap, type WorldTool } from './WorldMap';
 
@@ -1712,6 +1712,45 @@ function MapTab(props: {
       setBusy(null);
     }
   };
+  // Maps this browser saved before, that this one could be saved over (say, a region generated again).
+  const [replaceable, setReplaceable] = useState<ServerMapInfo[]>([]);
+  const [target, setTarget] = useState('');
+  useEffect(() => {
+    if (mine) return;
+    let live = true;
+    ownedMaps().then(
+      (list) => {
+        if (!live) return;
+        setReplaceable(list);
+        // Suggest the saved map with the same name, if there is one.
+        setTarget((t) => (list.some((m) => m.id === t) ? t : (list.find((m) => m.name === doc.name)?.id ?? '')));
+      },
+      () => live && setReplaceable([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mine, doc.name]);
+  const replace = async () => {
+    const old = replaceable.find((m) => m.id === target);
+    if (!old) return;
+    if (!window.confirm(`Replace “${old.name}” on the server with this map? Games already started on it carry on with the old one.`)) {
+      return;
+    }
+    setFailed(null);
+    setStatus(null);
+    setBusy('Saving…');
+    try {
+      const saved = await replaceMap(doc, old.id);
+      props.setServerId(saved.id);
+      setSavedDoc(doc);
+      setStatus(`Saved over “${old.name}”. New games on it use this map.`);
+    } catch (e) {
+      setFailed((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
   const play = async () => {
     const id = upToDate ? serverId : await save();
     if (id) props.onPlay(id);
@@ -1825,6 +1864,31 @@ function MapTab(props: {
           {busy ?? (mine ? 'Save changes' : 'Save to this server')}
         </button>
       </div>
+      {!mine && replaceable.length > 0 && (
+        <div className="stack">
+          <label className="field">
+            <span>Or replace a map you saved</span>
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Choose a map…</option>
+              {replaceable.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={check.errors.length > 0 || busy !== null || !target}
+              onClick={() => void replace()}
+            >
+              Save over it
+            </button>
+          </div>
+        </div>
+      )}
       {status && <p className="hint" role="status">{status}</p>}
       {failed && (
         <p className="notice" role="alert">

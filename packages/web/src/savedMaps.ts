@@ -77,6 +77,28 @@ export async function saveMap(doc: EditDoc, serverId: string | null): Promise<{ 
   return { id: made.id, name: made.name };
 }
 
+/**
+ * Save a map over another one this browser saved before, keeping that map's
+ * id (and so its place in the list of maps). Unlike `saveMap`, never saves
+ * it as a new map instead: if the old one cannot be changed, this fails.
+ */
+export async function replaceMap(doc: EditDoc, id: string): Promise<{ id: string; name: string }> {
+  const key = readKeys()[id];
+  if (!key) throw new Error('This browser did not save that map, so it cannot replace it');
+  const res = await fetch(`/api/maps/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({ map: forPlay(doc), author: localStorage.getItem(NAME_KEY) ?? '' }),
+  });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()) as { id: string; name: string };
+}
+
+/** The maps on this server that this browser saved, and so may replace. */
+export async function ownedMaps(): Promise<ServerMapInfo[]> {
+  return (await listMaps()).filter((m) => ownsMap(m.id));
+}
+
 export async function deleteMap(id: string): Promise<void> {
   const keys = readKeys();
   const key = keys[id];
