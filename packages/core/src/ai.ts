@@ -5,7 +5,8 @@
  * A computer player.
  *
  * `chooseBotAction` looks at the game state and returns the next action for
- * the player on turn. It keeps no memory between calls, so a bot picks up
+ * the player on turn. Its choice depends on nothing but that state (path
+ * searches are cached between calls, which only saves time), so a bot picks up
  * exactly where it left off after a server restart, and it is deterministic,
  * so games stay replayable. Every choice is checked with the engine's own
  * `reduce`; when nothing useful is legal the bot ends the phase.
@@ -27,7 +28,7 @@ import { trackLinkBlocked, trackLinkCost } from './crossings.js';
 import { buildCostInto, trainUpgradeCost } from './ruleset.js';
 import { cityEntryError, greatCitiesConnected, greatCitiesNeeded, reduce, wealthGoal } from './reduce.js';
 import { suggestTrackSale } from './stranded.js';
-import type { Board, Coord, GameState, Milepost, Player, PlayerId } from './types.js';
+import type { Board, Coord, GameState, Milepost, Player, PlayerId, Ruleset } from './types.js';
 
 /* ------------------------------------------------------------------ */
 /* Levels                                                              */
@@ -107,11 +108,11 @@ const hexDistance = (a: Coord, b: Coord): number => {
 
 /** Tiny binary min-heap keyed by number. */
 class Heap {
-  private readonly items: { k: string; d: number }[] = [];
+  private readonly items: { k: number; d: number }[] = [];
   get size(): number {
     return this.items.length;
   }
-  push(k: string, d: number): void {
+  push(k: number, d: number): void {
     const a = this.items;
     a.push({ k, d });
     let i = a.length - 1;
@@ -122,7 +123,7 @@ class Heap {
       i = p;
     }
   }
-  pop(): { k: string; d: number } {
+  pop(): { k: number; d: number } {
     const a = this.items;
     const top = a[0]!;
     const last = a.pop()!;
@@ -144,9 +145,185 @@ class Heap {
   }
 }
 
-interface Tree {
-  readonly dist: ReadonlyMap<string, number>;
-  readonly prev: ReadonlyMap<string, string>;
+/** Neighbours per milepost: the slots of one milepost in the edge arrays. */
+const DEGREE = 6;
+
+/** Edge owners in `Network.edgeOwner`. */
+const MINE = 1;
+const RIVAL = 2;
+
+/**
+ * The board as numbers, for path finding: mileposts by index, and per milepost
+ * six edge slots in the order of `neighbors`. The searches visit every edge
+ * many times over, far too often to go through "q,r" strings.
+ */
+interface Graph {
+  readonly keys: readonly string[];
+  readonly posts: readonly Milepost[];
+  readonly index: ReadonlyMap<string, number>;
+  /** Milepost index at the far end of each edge slot, -1 for none. */
+  readonly next: Int32Array;
+  /** Cost to build along each edge slot, -1 where track cannot go. */
+  readonly cost: Float64Array;
+}
+
+const graphCache = new WeakMap<Board, WeakMap<Ruleset, Graph>>();
+
+function graphOf(state: GameState): Graph {
+  const { board, ruleset } = state;
+  let byRules = graphCache.get(board);
+  if (!byRules) graphCache.set(board, (byRules = new WeakMap()));
+  const hit = byRules.get(ruleset);
+  if (hit) return hit;
+  const posts = board.mileposts;
+  const keys = posts.map((m) => coordKey(m.coord));
+  const index = new Map(keys.map((k, i) => [k, i]));
+  const next = new Int32Array(posts.length * DEGREE).fill(-1);
+  const cost = new Float64Array(posts.length * DEGREE).fill(-1);
+  posts.forEach((m, i) => {
+    neighbors(m.coord).forEach((n, slot) => {
+      const j = index.get(coordKey(n));
+      if (j === undefined) return;
+      const e = i * DEGREE + slot;
+      next[e] = j;
+      if (!trackLinkBlocked(board, m.coord, n)) cost[e] = buildCostInto(ruleset, posts[j]!) + trackLinkCost(state, m.coord, n);
+    });
+  });
+  const graph: Graph = { keys, posts, index, next, cost };
+  byRules.set(ruleset, graph);
+  return graph;
+}
+
+/** One player's standing on the track, and the searches made over it so far. */
+interface Network {
+  readonly board: Board;
+  readonly ruleset: Ruleset;
+  readonly track: GameState['track'];
+  readonly player: PlayerId;
+  readonly graph: Graph;
+  /** segment key → owner */
+  readonly owner: ReadonlyMap<string, PlayerId>;
+  /** Mileposts on the player's own track. */
+  readonly mine: ReadonlySet<string>;
+  /** Per edge slot: 0 for no track, else MINE or RIVAL. */
+  readonly edgeOwner: Uint8Array;
+  /** Per milepost: can the player's track not enter the city there? */
+  readonly closed: Uint8Array;
+  /** Searches by where they start. */
+  readonly trees: Map<string, Tree>;
+}
+
+/**
+ * The last network used. Track changes only when someone builds or sells, so
+ * the searches hold from one action to the next. Just the one is kept: on a
+ * big map its searches take megabytes.
+ */
+let lastNetwork: Network | null = null;
+
+function networkOf(state: GameState, player: PlayerId): Network {
+  const { board, ruleset, track } = state;
+  const last = lastNetwork;
+  if (last && last.track === track && last.player === player && last.board === board && last.ruleset === ruleset) return last;
+  const graph = graphOf(state);
+  const owner = new Map<string, PlayerId>();
+  const mine = new Set<string>();
+  const edgeOwner = new Uint8Array(graph.next.length);
+  const mark = (from: number | undefined, to: number | undefined, who: number): void => {
+    if (from === undefined || to === undefined) return;
+    for (let e = from * DEGREE; e < (from + 1) * DEGREE; e++) if (graph.next[e] === to) edgeOwner[e] = who;
+  };
+  for (const s of track) {
+    const ka = coordKey(s.a);
+    const kb = coordKey(s.b);
+    owner.set(segmentKey(s.a, s.b), s.owner);
+    if (s.owner === player) {
+      mine.add(ka);
+      mine.add(kb);
+    }
+    const a = graph.index.get(ka);
+    const b = graph.index.get(kb);
+    const who = s.owner === player ? MINE : RIVAL;
+    mark(a, b, who);
+    mark(b, a, who);
+  }
+  const closed = new Uint8Array(graph.posts.length);
+  graph.posts.forEach((m, i) => {
+    if (m.city && cityEntryError(state, player, m) !== null) closed[i] = 1;
+  });
+  return (lastNetwork = { board, ruleset, track, player, graph, owner, mine, edgeOwner, closed, trees: new Map() });
+}
+
+/**
+ * Cheapest track to build from some mileposts to the others: the player's own
+ * track is free, other players' track cannot be built over, and entering a
+ * milepost costs its terrain. It searches outward only as far as it is asked
+ * about, and picks up from there when asked about somewhere further.
+ */
+class Tree {
+  private readonly dist: Float64Array;
+  private readonly prev: Int32Array;
+  private readonly settled: Uint8Array;
+  private readonly heap = new Heap();
+
+  constructor(
+    private readonly net: Network,
+    sources: readonly string[],
+  ) {
+    const n = net.graph.posts.length;
+    this.dist = new Float64Array(n).fill(Infinity);
+    this.prev = new Int32Array(n).fill(-1);
+    this.settled = new Uint8Array(n);
+    for (const s of sources) {
+      const i = net.graph.index.get(s);
+      if (i === undefined) continue;
+      this.dist[i] = 0;
+      this.heap.push(i, 0);
+    }
+  }
+
+  /** Cost of the track to `target`; Infinity when it cannot be reached. */
+  costTo(target: string): number {
+    const i = this.net.graph.index.get(target);
+    if (i === undefined) return Infinity;
+    if (!this.settled[i]) this.search(i);
+    return this.dist[i]!;
+  }
+
+  /** Path from the nearest source to `target`, as milepost keys. */
+  pathTo(target: string): string[] | null {
+    if (this.costTo(target) === Infinity) return null;
+    const { keys, index } = this.net.graph;
+    const out: string[] = [];
+    for (let i = index.get(target)!; i !== -1; i = this.prev[i]!) out.push(keys[i]!);
+    return out.reverse();
+  }
+
+  private search(target: number): void {
+    const { dist, prev, settled, heap } = this;
+    const { graph, edgeOwner, closed } = this.net;
+    const { next, cost } = graph;
+    while (heap.size > 0) {
+      const { k, d } = heap.pop();
+      if (d > dist[k]!) continue;
+      settled[k] = 1;
+      for (let e = k * DEGREE; e < (k + 1) * DEGREE; e++) {
+        const j = next[e]!;
+        if (j === -1) continue;
+        let w = 0;
+        if (edgeOwner[e] !== MINE) {
+          w = cost[e]!;
+          if (edgeOwner[e] === RIVAL || w < 0 || closed[j]) continue;
+        }
+        const nd = d + w;
+        if (nd < dist[j]!) {
+          dist[j] = nd;
+          prev[j] = k;
+          heap.push(j, nd);
+        }
+      }
+      if (k === target) return;
+    }
+  }
 }
 
 /** What the bot knows about the track for one decision. */
@@ -164,8 +341,8 @@ interface View {
    * several pieces, and only this one is any use to the train.
    */
   readonly trainPiece: ReadonlySet<string> | null;
-  /** Memoised build-cost trees by source key. */
-  readonly trees: Map<string, Tree>;
+  /** The track as numbers, with the searches over it. */
+  readonly net: Network;
   readonly skill: Skill;
 }
 
@@ -193,17 +370,9 @@ function pieceOf(state: GameState, me: PlayerId, start: string): Set<string> {
 }
 
 function makeView(state: GameState, me: Player, level: BotLevel): View {
-  const owner = new Map<string, PlayerId>();
-  const network = new Set<string>();
-  for (const s of state.track) {
-    owner.set(segmentKey(s.a, s.b), s.owner);
-    if (s.owner === me.id) {
-      network.add(coordKey(s.a));
-      network.add(coordKey(s.b));
-    }
-  }
+  const net = networkOf(state, me.id);
   const trainPiece = me.train.at ? pieceOf(state, me.id, coordKey(me.train.at)) : null;
-  return { state, me, info: boardInfo(state.board), owner, network, trainPiece, trees: new Map(), skill: SKILLS[level] };
+  return { state, me, info: boardInfo(state.board), owner: net.owner, network: net.mine, trainPiece, net, skill: SKILLS[level] };
 }
 
 const toCoord = (k: string): Coord => {
@@ -211,68 +380,11 @@ const toCoord = (k: string): Coord => {
   return { q: Number(q), r: Number(r) };
 };
 
-/**
- * Cheapest track to build from `sources` to every milepost: my own track is
- * free, other players' track cannot be built over, and entering a milepost
- * costs its terrain.
- */
-function buildTree(v: View, sources: readonly string[]): Tree {
-  const memoKey = sources.length === 1 ? sources[0]! : null;
-  if (memoKey) {
-    const hit = v.trees.get(memoKey);
-    if (hit) return hit;
-  }
-  const dist = new Map<string, number>();
-  const prev = new Map<string, string>();
-  const heap = new Heap();
-  for (const s of sources) {
-    dist.set(s, 0);
-    heap.push(s, 0);
-  }
-  const closed = new Map<string, boolean>();
-  const isClosed = (mp: Milepost): boolean => {
-    const k = coordKey(mp.coord);
-    let c = closed.get(k);
-    if (c === undefined) closed.set(k, (c = cityEntryError(v.state, v.me.id, mp) !== null));
-    return c;
-  };
-  while (heap.size > 0) {
-    const { k, d } = heap.pop();
-    if (d > (dist.get(k) ?? Infinity)) continue;
-    for (const n of neighbors(toCoord(k))) {
-      const nk = coordKey(n);
-      const mp = v.info.byKey.get(nk);
-      if (!mp) continue;
-      const seg = v.owner.get(segmentKey(toCoord(k), n));
-      let w: number;
-      if (seg === v.me.id) w = 0;
-      else if (seg !== undefined) continue;
-      else if (trackLinkBlocked(v.state.board, toCoord(k), n)) continue;
-      else if (mp.city && isClosed(mp)) continue;
-      else w = buildCostInto(v.state.ruleset, mp) + trackLinkCost(v.state, toCoord(k), n);
-      const nd = d + w;
-      if (nd < (dist.get(nk) ?? Infinity)) {
-        dist.set(nk, nd);
-        prev.set(nk, k);
-        heap.push(nk, nd);
-      }
-    }
-  }
-  const tree = { dist, prev };
-  if (memoKey) v.trees.set(memoKey, tree);
+/** The search from `sources`, made once under `key` for as long as the track stands. */
+function buildTree(v: View, key: string, sources: readonly string[]): Tree {
+  let tree = v.net.trees.get(key);
+  if (!tree) v.net.trees.set(key, (tree = new Tree(v.net, sources)));
   return tree;
-}
-
-/** Path from the tree's source to `target`, as milepost keys. */
-function pathTo(tree: Tree, target: string): string[] | null {
-  if (!tree.dist.has(target)) return null;
-  const out = [target];
-  let k = target;
-  while (tree.prev.has(k)) {
-    k = tree.prev.get(k)!;
-    out.push(k);
-  }
-  return out.reverse();
 }
 
 /**
@@ -287,12 +399,10 @@ function networkTree(v: View, ownOnly = false): Tree | null {
     for (const m of v.state.board.mileposts) if (m.city?.size === 'major') starts.add(coordKey(m.coord));
   }
   if (starts.size === 0) return null;
-  const key = ownOnly ? '#own' : '#network';
-  const hit = v.trees.get(key);
-  if (hit) return hit;
-  const tree = buildTree(v, [...starts].sort());
-  v.trees.set(key, tree);
-  return tree;
+  const from = [...starts].sort();
+  // A piece of track is told apart from the others by any one of its mileposts.
+  const kind = v.trainPiece ? 'piece' : ownOnly ? 'own' : 'any';
+  return buildTree(v, `${kind}:${from[0]}`, from);
 }
 
 /**
@@ -351,20 +461,32 @@ function planRoute(v: View, source: Milepost | null, dest: Milepost): { route: s
   const net = networkTree(v);
   if (!source) {
     if (!net) return null;
-    const route = pathTo(net, destKey);
-    return route ? { route, cost: net.dist.get(destKey)! } : null;
+    const route = net.pathTo(destKey);
+    return route ? { route, cost: net.costTo(destKey) } : null;
   }
   const srcKey = coordKey(source.coord);
-  const fromSource = buildTree(v, [srcKey]);
-  const leg2 = pathTo(fromSource, destKey);
+  const fromSource = buildTree(v, srcKey, [srcKey]);
+  const leg2 = fromSource.pathTo(destKey);
   if (!leg2) return null;
-  if (!net) return { route: leg2, cost: fromSource.dist.get(destKey)! };
-  const leg1 = pathTo(net, srcKey);
+  if (!net) return { route: leg2, cost: fromSource.costTo(destKey) };
+  const leg1 = net.pathTo(srcKey);
   if (!leg1) return null;
   return {
     route: [...leg1, ...leg2.slice(1)],
-    cost: net.dist.get(srcKey)! + fromSource.dist.get(destKey)!,
+    cost: net.costTo(srcKey) + fromSource.costTo(destKey),
   };
+}
+
+/** A delivery the bot could work on, before its route is worked out. */
+interface Candidate {
+  readonly cardId: string;
+  readonly commodity: string;
+  readonly payout: number;
+  readonly source: Milepost | null;
+  readonly dest: Milepost;
+  readonly travel: number;
+  /** No route can score higher than this. */
+  readonly bound: number;
 }
 
 /** The best delivery to work on, leaving out the contract `skipCard`. */
@@ -374,9 +496,26 @@ function choosePlan(v: View, skipCard?: string): Plan | null {
   const speed = Math.max(1, tier?.speed ?? 1);
   const budget = Math.max(1, state.ruleset.buildBudgetPerTurn);
   const at = me.train.at;
+  const net = networkTree(v);
 
-  let best: Plan | null = null;
-  let bestScore = -Infinity;
+  /** Worth of a delivery per turn it takes, given what its track costs. */
+  const scoreOf = (payout: number, travel: number, pickUp: boolean, cost: number): number => {
+    const turns = Math.ceil(travel / speed) + Math.ceil(cost / budget) + (pickUp ? 1 : 0);
+    const score = (payout - (v.skill.countsCost ? cost : 0)) / (turns + 1);
+    // Track the bot cannot pay for may never get built.
+    return cost > me.cash ? score - (1000 + cost) : score;
+  };
+  /**
+   * The most a delivery can score if its track costs `least` or more. More
+   * track only lowers a score, except that a loss spread over more turns looks
+   * smaller; it never gets better than nothing.
+   */
+  const boundOf = (payout: number, travel: number, pickUp: boolean, least: number): number =>
+    v.skill.countsCost && least > payout
+      ? least > me.cash ? -(1000 + least) : 0
+      : scoreOf(payout, travel, pickUp, least);
+
+  const candidates: Candidate[] = [];
   for (const card of me.hand) {
     if (card.id === skipCard) continue;
     for (const offer of card.offers) {
@@ -385,30 +524,45 @@ function choosePlan(v: View, skipCard?: string): Plan | null {
       const carried = me.train.load.includes(offer.commodity);
       const sources: (Milepost | null)[] = carried ? [null] : [...(info.sources.get(offer.commodity) ?? [])];
       for (const source of sources) {
-        const r = planRoute(v, source, dest);
-        if (!r || !buildable(v, r.route)) continue;
+        // By way of the source costs at least what going straight to either city does.
+        const least = net
+          ? Math.max(net.costTo(coordKey(dest.coord)), source ? net.costTo(coordKey(source.coord)) : 0)
+          : 0;
+        if (least === Infinity) continue;
         const from = at ?? source?.coord ?? dest.coord;
         const travel = source
           ? hexDistance(from, source.coord) + hexDistance(source.coord, dest.coord)
           : hexDistance(from, dest.coord);
-        const turns = Math.ceil(travel / speed) + Math.ceil(r.cost / budget) + (source ? 1 : 0);
-        let score = (offer.payout - (v.skill.countsCost ? r.cost : 0)) / (turns + 1);
-        // Track the bot cannot pay for may never get built.
-        if (r.cost > me.cash) score -= 1000 + r.cost;
-        if (score > bestScore) {
-          bestScore = score;
-          best = {
-            commodity: offer.commodity,
-            cardId: card.id,
-            payout: offer.payout,
-            source,
-            dest,
-            route: r.route,
-            buildCost: r.cost,
-          };
-        }
+        const bound = boundOf(offer.payout, travel, !!source, least);
+        candidates.push({ cardId: card.id, commodity: offer.commodity, payout: offer.payout, source, dest, travel, bound });
       }
     }
+  }
+
+  // Most promising first, so that most routes never need working out. Equal
+  // scores go to the one that comes first in the hand.
+  const order = candidates.map((_, i) => i).sort((a, b) => candidates[b]!.bound - candidates[a]!.bound || a - b);
+  let best: Plan | null = null;
+  let bestScore = -Infinity;
+  let bestIndex = -1;
+  for (const i of order) {
+    const c = candidates[i]!;
+    if (c.bound < bestScore) break;
+    const r = planRoute(v, c.source, c.dest);
+    if (!r) continue;
+    const score = scoreOf(c.payout, c.travel, !!c.source, r.cost);
+    if (score < bestScore || (score === bestScore && i > bestIndex) || !buildable(v, r.route)) continue;
+    bestScore = score;
+    bestIndex = i;
+    best = {
+      commodity: c.commodity,
+      cardId: c.cardId,
+      payout: c.payout,
+      source: c.source,
+      dest: c.dest,
+      route: r.route,
+      buildCost: r.cost,
+    };
   }
   return best;
 }
@@ -459,14 +613,14 @@ function towardGreatCity(v: View): Action | null {
   for (const m of v.info.greatCities) {
     const k = coordKey(m.coord);
     if (v.network.has(k)) continue;
-    const d = net.dist.get(k) ?? Infinity;
+    const d = net.costTo(k);
     if (d < cost) {
       cost = d;
       target = k;
     }
   }
   if (!target) return null;
-  const route = pathTo(net, target);
+  const route = net.pathTo(target);
   return route ? nextSegment(v, route) : null;
 }
 
