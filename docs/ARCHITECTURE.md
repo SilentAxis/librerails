@@ -85,6 +85,9 @@ for *what the game is*; everything else is transport and presentation.
   sent only to that connection), `RoomState` (public room view, never tokens),
   `StateSync` (full engine state), `Chat`, `Watching` (to a new watcher),
   `Pointer` (to watchers), `Error`.
+- Computer players chat too (`packages/server/src/banter.ts`): the server sends
+  their lines as ordinary `Chat` messages from their seats. It is kept out of
+  the engine and the action log, so replays do not depend on it.
 - The server rejects illegal intents and never trusts client-computed state. A
   connection may only send intents for seats it holds; one connection may hold
   several seats (hot-seat).

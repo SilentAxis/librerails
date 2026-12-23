@@ -45,7 +45,10 @@ the **Invite** button.
 
 In the lobby, the host can **Add computer player** (up to six seats in all).
 The server plays their turns, with a short pause between moves so you can
-follow them; `BOT_DELAY_MS` changes the pause. In a game, **Menu → Quit game**
+follow them; `BOT_DELAY_MS` changes the pause (100 by default, in
+milliseconds). They tease each other in the chat and answer what you write
+there; use a computer player's name to pick who answers. The lines are built
+in: nothing you type is sent to any other service. In a game, **Menu → Quit game**
 hands your seat to the computer so everyone else can play on. **Back to
 menu** keeps your seat: enter the room code again to return.
 

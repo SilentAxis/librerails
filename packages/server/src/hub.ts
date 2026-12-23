@@ -9,6 +9,7 @@
 
 import { BOT_TURN_ACTION_LIMIT, chooseBotAction, RULESETS } from '@librerails/core';
 import type { Action, Board, BotLevel, Coord, GameState } from '@librerails/core';
+import { Banter } from './banter.js';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, PointerSpot, ServerMessage } from './protocol.js';
 import { newRoomId, Room } from './room.js';
@@ -26,8 +27,10 @@ export interface HubOptions {
   readonly now?: () => Date;
   readonly maxRooms?: number;
   readonly log?: (msg: string, err?: unknown) => void;
-  /** Pause between computer moves, so people can follow them. Default 400 ms. */
+  /** Pause between computer moves, so people can follow them. Default 100 ms. */
   readonly botDelayMs?: number;
+  /** Dice for what computer players say in the chat, 0 ≤ x < 1. Default Math.random. */
+  readonly chatRandom?: () => number;
 }
 
 interface ConnState {
@@ -49,6 +52,7 @@ export class Hub {
   /** roomId → actions the bot on turn has taken this turn (safety net). */
   private readonly botTurnActions = new Map<string, { turn: string; count: number }>();
   private readonly botDelayMs: number;
+  private readonly banter: Banter;
 
   private readonly randomSeed: () => number;
   private readonly now: () => Date;
@@ -60,11 +64,17 @@ export class Hub {
     this.now = opts.now ?? (() => new Date());
     this.maxRooms = opts.maxRooms ?? 1000;
     this.log = opts.log ?? (() => {});
-    this.botDelayMs = opts.botDelayMs ?? 400;
+    this.botDelayMs = opts.botDelayMs ?? 100;
+    this.banter = new Banter({
+      say: (room, seat, text) => this.broadcast(room.id, { type: 'Chat', roomId: room.id, from: seat, text }),
+      hasAudience: (room) => this.roomConns(room.id).size > 0,
+      ...(opts.chatRandom ? { random: opts.chatRandom } : {}),
+    });
   }
 
-  /** Stop scheduled computer moves (shutdown, tests). */
+  /** Stop scheduled computer moves and chat (shutdown, tests). */
   close(): void {
+    this.banter.close();
     for (const t of this.botTimers.values()) clearTimeout(t);
     this.botTimers.clear();
   }
@@ -157,6 +167,7 @@ export class Hub {
         if (typeof room === 'string') return room;
         if (!st.seats.has(msg.seat)) return 'you do not hold that seat';
         this.broadcast(room.id, { type: 'Chat', roomId: room.id, from: msg.seat, text: msg.text });
+        this.banter.heard(room, msg.seat, msg.text);
         return;
       }
     }
@@ -345,11 +356,13 @@ export class Hub {
 
   private applyAndShare(room: Room, action: Action): string | void {
     const wasStatus = room.status;
+    const before = room.game;
     const applied = room.apply(action);
     if (!applied.ok) return applied.error;
     this.persist(room);
     if (room.status !== wasStatus) this.broadcastRoom(room);
     this.broadcast(room.id, this.stateSync(room, applied.value));
+    if (before) this.banter.played(room, before, action, applied.value);
   }
 
   private stateSync(room: Room, state: GameState): ServerMessage {
