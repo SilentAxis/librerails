@@ -178,4 +178,57 @@ describe('chooseBotAction', { timeout: 60_000 }, () => {
     const s = newGame(1, 1);
     expect(chooseBotAction({ ...s, winner: s.players[0]!.id })).toBeNull();
   });
+
+  it('chooses the same whether or not it has searched this track before', () => {
+    // Searches are kept between calls. Playing two games in turn throws them
+    // away on every call, so any that went stale would show as a difference.
+    const play = (interrupt: boolean): string[] => {
+      let s = newGame(3, 9, CLASSIC_RULESET);
+      const other = newGame(2, 5);
+      const out: string[] = [];
+      for (let i = 0; i < 400 && !s.winner; i++) {
+        if (interrupt) chooseBotAction(other);
+        const a = chooseBotAction(s, BOT_LEVELS[s.turn.player])!;
+        out.push(JSON.stringify(a));
+        const r = reduce(s, a);
+        if (!r.ok) throw new Error(r.error);
+        s = r.state;
+      }
+      return out;
+    };
+    expect(play(true)).toEqual(play(false));
+  });
+
+  it('decides quickly on a big map', () => {
+    // 4,900 mileposts and 100 cities. This took seconds per action when every
+    // action searched the whole map from every city.
+    const goods = ['steel', 'wood', 'fish', 'glass', 'coal', 'grain', 'wool', 'salt'];
+    const mileposts: Milepost[] = [];
+    for (let q = 0; q < 70; q++) {
+      for (let r = 0; r < 70; r++) {
+        const n = q % 7 === 3 && r % 7 === 3 ? ((q - 3) / 7) * 10 + (r - 3) / 7 : -1;
+        const city: City | undefined =
+          n < 0 ? undefined : { name: `City ${n}`, size: n % 9 === 0 ? 'major' : 'small', produces: [goods[n % 8]!], great: n % 18 === 0 };
+        mileposts.push({ coord: { q, r }, terrain: (q * 3 + r) % 5 === 0 ? 'hill' : 'plain', ...(city ? { city } : {}) });
+      }
+    }
+    const board: Board = { id: 'big', name: 'Big', mileposts };
+    let s = createGame({
+      id: asGameId('g'),
+      board,
+      ruleset: CLASSIC_RULESET,
+      players: ['p1', 'p2', 'p3'].map((id) => ({ id, name: id, color: '#888' })),
+      demandDeck: generateDemandDeck(board, { seed: 1, size: 200 }),
+      seed: 1,
+    });
+    const actions = 200;
+    const start = performance.now();
+    for (let i = 0; i < actions; i++) {
+      const r = reduce(s, chooseBotAction(s, 'hard')!);
+      if (!r.ok) throw new Error(r.error);
+      s = r.state;
+    }
+    // A few ms each; the limit leaves plenty of room for a slow CI runner.
+    expect((performance.now() - start) / actions).toBeLessThan(100);
+  });
 });
