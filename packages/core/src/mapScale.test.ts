@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { describe, expect, it } from 'vitest';
-import { MAX_MAP_SCALE, mapScale, rulesetForBoard, USUAL_LONG_HAUL } from './mapScale.js';
+import { generateDemandDeck, MAX_MAP_SCALE, mapScale, payoutFor, USUAL_LONG_HAUL } from './demand.js';
+import { rulesetForBoard } from './mapScale.js';
 import { CLASSIC_RULESET } from './ruleset.js';
 import type { Board, Milepost } from './types.js';
 
@@ -41,5 +42,29 @@ describe('rulesetForBoard', () => {
     expect(startingCash).toBeGreaterThan(50);
     expect(buildBudgetPerTurn).toBeGreaterThan(20);
     expect(CLASSIC_RULESET).toMatchObject(rest);
+  });
+});
+
+describe('payouts on big maps', () => {
+  const pay = (length: number, settings = {}): number => payoutFor(line(length), 'steel', 'B', settings)!;
+
+  it('pays more for a long haul only where hauls are longer than usual', () => {
+    expect(pay(10)).toBe(48);
+    expect(pay(USUAL_LONG_HAUL)).toBe(48);
+    expect(pay(USUAL_LONG_HAUL * 2)).toBe(96);
+    expect(pay(USUAL_LONG_HAUL * 10)).toBe(48 * MAX_MAP_SCALE);
+  });
+
+  it('keeps to what the map maker set', () => {
+    expect(pay(USUAL_LONG_HAUL * 2, { maxPayout: 55 })).toBe(55);
+    expect(pay(USUAL_LONG_HAUL * 2, { perMilepost: 0.5 })).toBe(32);
+  });
+
+  it('prices generated cards the same way', () => {
+    const offers = generateDemandDeck(line(USUAL_LONG_HAUL * 2), { seed: 1 }).flatMap((c) => c.offers);
+    for (const o of offers) {
+      expect(o.payout).toBeGreaterThan(80);
+      expect(o.payout).toBeLessThanOrEqual(96);
+    }
   });
 });

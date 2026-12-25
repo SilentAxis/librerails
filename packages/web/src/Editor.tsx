@@ -1506,7 +1506,7 @@ function CardsTab({ doc, commit }: { doc: EditDoc; commit: (d: EditDoc) => void 
           </label>
           <label className="field">
             <span>Highest payout</span>
-            <input type="number" min={1} placeholder="48" value={gen?.maxPayout ?? ''} onChange={(e) => setGen({ maxPayout: numOr(e.target.value) })} />
+            <input type="number" min={1} placeholder="48 or more" value={gen?.maxPayout ?? ''} onChange={(e) => setGen({ maxPayout: numOr(e.target.value) })} />
           </label>
           <label className="field">
             <span>Fixed $ per milepost</span>

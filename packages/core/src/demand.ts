@@ -109,9 +109,32 @@ function longHaul(all: readonly CommodityHauls[]): number {
   return Math.max(1, ds[Math.min(ds.length - 1, Math.floor(ds.length * 0.9))]!);
 }
 
-/** The distance a long haul covers on this board, in mileposts (at least 1). */
-export function longHaulOn(board: Board): number {
-  return longHaul(haulsByCommodity(board));
+/** The long haul, in mileposts, that the rules' usual amounts of money suit. */
+export const USUAL_LONG_HAUL = 32;
+/** However big the map, never more than this many times the usual amounts. */
+export const MAX_MAP_SCALE = 3;
+
+const scaleFor = (haul: number): number => Math.min(MAX_MAP_SCALE, Math.max(1, haul / USUAL_LONG_HAUL));
+
+/** How many times the usual distance goods travel on this map: 1 (also for small maps) to MAX_MAP_SCALE. */
+export function mapScale(board: Board): number {
+  return scaleFor(longHaul(haulsByCommodity(board)));
+}
+
+/**
+ * How offers are priced: `base` plus `rate` per milepost, within the limits.
+ * Without a fixed rate, a long haul on this map pays about the maximum, which
+ * is higher on a big map: track there costs more, for the same few contracts.
+ */
+function payRates(
+  all: readonly CommodityHauls[],
+  s: DemandSettings,
+): { minPayout: number; maxPayout: number; rate: number; base: number } {
+  const minPayout = s.minPayout ?? DEFAULTS.minPayout;
+  if (s.perMilepost !== undefined) return { minPayout, maxPayout: s.maxPayout ?? Infinity, rate: s.perMilepost, base: 0 };
+  const haul = longHaul(all);
+  const maxPayout = s.maxPayout ?? Math.round(DEFAULTS.maxPayout * scaleFor(haul));
+  return { minPayout, maxPayout, rate: (maxPayout - minPayout) / haul, base: minPayout };
 }
 
 /**
@@ -123,17 +146,12 @@ export function longHaulOn(board: Board): number {
 export function generateDemandDeck(board: Board, opts: DemandDeckOptions = {}): DemandCard[] {
   const size = opts.size ?? DEFAULTS.size;
   const offersPerCard = Math.max(1, opts.offersPerCard ?? DEFAULTS.offersPerCard);
-  const minPayout = opts.minPayout ?? DEFAULTS.minPayout;
   const prefix = opts.idPrefix ?? 'd';
 
   const all = haulsByCommodity(board);
   if (all.length === 0) return [];
 
-  // Without a fixed rate, a long haul on this map pays about the maximum.
-  const fixed = opts.perMilepost !== undefined;
-  const maxPayout = opts.maxPayout ?? (fixed ? Infinity : DEFAULTS.maxPayout);
-  const rate = opts.perMilepost ?? (maxPayout - minPayout) / longHaul(all);
-  const base = fixed ? 0 : minPayout;
+  const { minPayout, maxPayout, rate, base } = payRates(all, opts);
   /** `spread` is a factor near 1, so equal distances do not all pay the same. */
   const payout = (d: number, spread: number): number =>
     Math.max(1, Math.round(Math.min(maxPayout, Math.max(minPayout, (base + rate * d) * spread))));
@@ -174,11 +192,7 @@ export function payoutFor(board: Board, commodity: string, city: string, setting
   const all = haulsByCommodity(board);
   const haul = all.find((c) => c.commodity === commodity)?.hauls.find((h) => h.city === city);
   if (!haul) return undefined;
-  const minPayout = settings.minPayout ?? DEFAULTS.minPayout;
-  const fixed = settings.perMilepost !== undefined;
-  const maxPayout = settings.maxPayout ?? (fixed ? Infinity : DEFAULTS.maxPayout);
-  const rate = settings.perMilepost ?? (maxPayout - minPayout) / longHaul(all);
-  const base = fixed ? 0 : minPayout;
+  const { minPayout, maxPayout, rate, base } = payRates(all, settings);
   return Math.max(1, Math.round(Math.min(maxPayout, Math.max(minPayout, base + rate * haul.distance))));
 }
 
