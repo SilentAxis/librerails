@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById } from '@librerails/core';
+import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById, rulesetForBoard } from '@librerails/core';
 import type { BotLevel } from '@librerails/core';
 import type { Action, Board, DemandCard, GameState } from '@librerails/core';
 import type { RoomStatus, RoomView } from './protocol.js';
@@ -269,7 +269,7 @@ export class Room {
     const game = createGame({
       id: asGameId(this.snap.id),
       board,
-      ruleset: rulesetById(this.snap.rulesetId ?? 'house'),
+      ruleset: rulesetForBoard(rulesetById(this.snap.rulesetId ?? 'house'), board),
       players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
       demandDeck: withDisasters(board, seed, buildDemandDeck(board, seed, deckSizeFor(board)), !!this.snap.disasters),
       seed,

@@ -341,6 +341,23 @@ describe('Hub: computer players and quitting', () => {
   });
 });
 
+describe('starting a game on a big map', () => {
+  it('deals out more money and a higher build limit', () => {
+    const city = (name: string, good: string) => ({ name, size: 'major' as const, produces: [good], great: true });
+    const mileposts = Array.from({ length: 65 }, (_, q) => ({
+      coord: { q, r: 0 },
+      terrain: 'plain' as const,
+      ...(q === 0 ? { city: city('A', 'steel') } : q === 64 ? { city: city('B', 'grain') } : {}),
+    }));
+    const room = Room.create('ABCDEF', 'long', new Date(0));
+    room.addSeat('Ada');
+    const game = room.start({ id: 'long', name: 'Long', mileposts }, 1);
+    if (!game.ok) throw new Error(game.error);
+    expect(game.value.players[0]!.cash).toBe(100);
+    expect(game.value.ruleset.buildBudgetPerTurn).toBe(40);
+  });
+});
+
 describe('deckSizeFor', () => {
   it('deals two demand cards per city, never fewer than 24', () => {
     const city = { name: 'X', size: 'small' as const, produces: [], great: false };
