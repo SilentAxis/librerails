@@ -85,6 +85,11 @@ for *what the game is*; everything else is transport and presentation.
   sent only to that connection), `RoomState` (public room view, never tokens),
   `StateSync` (full engine state), `Chat`, `Watching` (to a new watcher),
   `Pointer` (to watchers), `Error`.
+- `CreateRoom` may carry `win` (`wealth`, 150 to 500, and `cities`: `auto`,
+  `all-but-one` or `all`); the server turns it into the game's own ruleset.
+- Moves over several turns are the web client's (`packages/web/src/trip.ts`): it
+  sends ordinary `Intent`s at each turn, so the server knows nothing of them and
+  they pause while the page is closed.
 - Computer players chat too (`packages/server/src/banter.ts`): the server sends
   their lines as ordinary `Chat` messages from their seats. It is kept out of
   the engine and the action log, so replays do not depend on it.

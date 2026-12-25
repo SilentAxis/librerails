@@ -8,9 +8,10 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById, rulesetForBoard } from '@librerails/core';
-import type { BotLevel } from '@librerails/core';
+import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById, rulesetForBoard, withWinGoal } from '@librerails/core';
+import type { BotLevel, WinGoal } from '@librerails/core';
 import type { Action, Board, DemandCard, GameState } from '@librerails/core';
+import { pickBotName } from './botNames.js';
 import type { RoomStatus, RoomView } from './protocol.js';
 
 export const MAX_SEATS = 6;
@@ -39,6 +40,8 @@ export interface RoomSnapshot {
   readonly rulesetId?: string;
   /** Disaster cards in the deck. Older snapshots have none: no disasters. */
   readonly disasters?: boolean;
+  /** What it takes to win, where the host chose. Older snapshots have none: as the rules say. */
+  readonly win?: WinGoal;
   readonly createdAt: string;
   readonly status: RoomStatus;
   readonly seats: readonly Seat[];
@@ -100,13 +103,14 @@ export class Room {
     this.snap = snap;
   }
 
-  static create(id: string, mapId: string, now: Date, rulesetId: string = RULESETS[0]!.id!, disasters = true): Room {
+  static create(id: string, mapId: string, now: Date, rulesetId: string = RULESETS[0]!.id!, disasters = true, win: WinGoal = {}): Room {
     return new Room({
       version: SNAPSHOT_VERSION,
       id,
       mapId,
       rulesetId: rulesetById(rulesetId).id!,
       disasters,
+      win,
       createdAt: now.toISOString(),
       status: 'lobby',
       seats: [],
@@ -153,6 +157,8 @@ export class Room {
       mapId: this.snap.mapId,
       rulesetId: this.snap.rulesetId ?? 'house',
       disasters: !!this.snap.disasters,
+      wealthGoal: this.snap.win?.wealth ?? rulesetById(this.snap.rulesetId ?? 'house').wealthGoal,
+      cityGoal: this.snap.win?.cities ?? 'auto',
       status: this.snap.status,
       host: this.host,
       seats: this.snap.seats.map((s) => ({
@@ -224,12 +230,9 @@ export class Room {
     return ok({ seat, token });
   }
 
-  /** Add a computer player. */
-  addBot(level: BotLevel = 'normal'): Result<Seat> {
-    let n = 1;
-    const taken = new Set(this.snap.seats.map((s) => s.name.toLowerCase()));
-    while (taken.has(`computer ${n}`)) n++;
-    const checked = this.checkSeatFree(`Computer ${n}`);
+  /** Add a computer player, with a name of its own. */
+  addBot(level: BotLevel = 'normal', random: () => number = Math.random): Result<Seat> {
+    const checked = this.checkSeatFree(pickBotName(this.snap.seats.map((s) => s.name), random));
     if (!checked.ok) return fail(checked.error);
     return ok(this.pushSeat({ name: checked.value, color: this.pickColor(), tokenHash: '', bot: true, botLevel: level }));
   }
@@ -269,7 +272,7 @@ export class Room {
     const game = createGame({
       id: asGameId(this.snap.id),
       board,
-      ruleset: rulesetForBoard(rulesetById(this.snap.rulesetId ?? 'house'), board),
+      ruleset: withWinGoal(rulesetForBoard(rulesetById(this.snap.rulesetId ?? 'house'), board), board, this.snap.win),
       players: this.snap.seats.map((s) => ({ id: s.id, name: s.name, color: s.color })),
       demandDeck: withDisasters(board, seed, buildDemandDeck(board, seed, deckSizeFor(board)), !!this.snap.disasters),
       seed,

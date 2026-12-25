@@ -38,6 +38,38 @@ export interface TrackPreview {
   readonly actions: readonly Action[];
   /** Budget left this turn if the plan is built. */
   readonly budgetLeft: number;
+  /**
+   * The whole plan, when only money or this turn's limits stand in its way:
+   * what it costs in all, and the turns it takes from this one on.
+   */
+  readonly whole?: { readonly total: number; readonly segments: number; readonly turns: number };
+}
+
+/**
+ * The same game without limits on what a turn may spend or start, and with
+ * money for anything (the goal is out of reach, or being rich would win it).
+ */
+function withoutLimits(state: GameState, player: PlayerId): GameState {
+  const { majorCityBuildsPerTurn: _limit, ...rules } = state.ruleset;
+  return {
+    ...state,
+    ruleset: { ...rules, buildBudgetPerTurn: Infinity, wealthGoal: Infinity },
+    players: state.players.map((p) => (p.id === player ? { ...p, cash: 1_000_000 } : p)),
+  };
+}
+
+/** Turns to build segments at these prices, in order, with `left` of the budget to spend in this turn. */
+function turnsToBuild(costs: readonly number[], left: number, budget: number): number {
+  let turns = 1;
+  let room = left;
+  for (const c of costs) {
+    if (c > room) {
+      turns++;
+      room = budget;
+    }
+    room -= c;
+  }
+  return turns;
 }
 
 function cashOf(state: GameState, player: PlayerId): number {
@@ -45,6 +77,18 @@ function cashOf(state: GameState, player: PlayerId): number {
 }
 
 export function previewTrack(state: GameState, player: PlayerId, path: readonly Coord[]): TrackPreview {
+  const now = simulateTrack(state, player, path);
+  if (now.ok) return { ...now, whole: { total: now.total, segments: now.actions.length, turns: 1 } };
+  const free = simulateTrack(withoutLimits(state, player), player, path);
+  if (!free.ok) return now;
+  const costs = free.segments.filter((s) => !s.existing).map((s) => s.cost);
+  const budget = state.ruleset.buildBudgetPerTurn;
+  const turns = turnsToBuild(costs, budget - state.turn.spentThisTurn, budget);
+  return { ...now, whole: { total: free.total, segments: costs.length, turns } };
+}
+
+/** Build a planned route segment by segment in the engine, as far as it lets us. */
+function simulateTrack(state: GameState, player: PlayerId, path: readonly Coord[]): TrackPreview {
   const segments: PlannedSegment[] = [];
   const actions: Action[] = [];
   let sim = state;

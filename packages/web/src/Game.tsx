@@ -21,7 +21,8 @@ import { Board, type BoardFocus, type BoardHighlight, type PlanMode } from './Bo
 import { DisasterNews, DisasterStrip } from './Disasters';
 import { BoardIndex } from './geometry';
 import { tvUrl, type GameConnection } from './net';
-import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute } from './planner';
+import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute, type TrackPreview } from './planner';
+import { loadTrips, planTrip, saveTrips, tripGoal, tripStep, turnsLeft, type Trip, type TripPlan, type Trips } from './trip';
 
 type Tab = 'turn' | 'contracts' | 'players' | 'chat';
 
@@ -58,6 +59,12 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
   const movePreview = useMemo(
     () => (mode === 'move' && me && plan.length > 0 ? previewMove(game, me, plan) : null),
     [mode, me, plan, game],
+  );
+
+  // A way too long for this turn can be driven over several.
+  const tripPlan = useMemo(
+    () => (mode === 'move' && me && movePreview && !movePreview.ok ? planTrip(game, me, plan) : null),
+    [mode, me, movePreview, plan, game],
   );
 
   const trainAt = mePlayer?.train.at ?? null;
@@ -111,6 +118,10 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
     [me, mode, game, trainAt],
   );
 
+  const { trip, tripNote, startTrip, stopTrip } = useTrips(conn, game, me, myTurn);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => setAsking(false), [plan]);
+
   // One Undo: drop the last planned point, or with nothing planned take back
   // the last action of the turn (a phase change included).
   const undo = useCallback(() => {
@@ -121,13 +132,22 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
 
   const canCommit =
     (mode === 'build' && !!trackPreview?.ok && trackPreview.actions.length > 0) ||
-    (mode === 'move' && !!movePreview?.ok && !!movePreview.action && plan.length > (trainAt ? 1 : 0));
+    (mode === 'move' && !!movePreview?.ok && !!movePreview.action && plan.length > (trainAt ? 1 : 0)) ||
+    !!tripPlan;
 
   const commit = useCallback(() => {
     if (mode === 'build' && trackPreview?.ok) trackPreview.actions.forEach((a) => conn.intent(a));
-    if (mode === 'move' && movePreview?.ok && movePreview.action) conn.intent(movePreview.action);
+    if (mode === 'move' && tripPlan) {
+      setAsking(true);
+      return;
+    }
+    if (mode === 'move' && movePreview?.ok && movePreview.action) {
+      // Driving by hand takes over from a trip.
+      stopTrip();
+      conn.intent(movePreview.action);
+    }
     setPlan([]);
-  }, [mode, trackPreview, movePreview, conn]);
+  }, [mode, trackPreview, movePreview, tripPlan, stopTrip, conn]);
 
   const endPhase = useCallback(() => {
     if (me) conn.intent({ type: 'END_PHASE', player: me });
@@ -153,11 +173,11 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
       } else if (e.key === 'Backspace' && plan.length > 0) {
         e.preventDefault();
         undo();
-      } else if (e.key === 'Enter' && canCommit) commit();
+      } else if (e.key === 'Enter' && canCommit && !asking && t?.tagName !== 'BUTTON') commit();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clear, undo, commit, canCommit, plan.length]);
+  }, [clear, undo, commit, canCommit, asking, plan.length]);
 
   const winner = game.winner ? game.players.find((p) => p.id === game.winner) : undefined;
 
@@ -171,7 +191,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           me={me}
           plan={plan}
           trackPreview={trackPreview}
-          movePreview={movePreview}
+          movePreview={tripPlan && movePreview ? { ...movePreview, ok: true } : movePreview}
           onPlanPoint={onPlanPoint}
           highlight={highlight}
           focus={focus}
@@ -194,6 +214,9 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           canUndoAction={conn.canUndo}
           trackPreview={trackPreview}
           movePreview={movePreview}
+          tripPlan={tripPlan}
+          tripStatus={me && trip ? tripStatus(game, me, trip, tripNote) : tripNote}
+          onStopTrip={trip ? stopTrip : null}
           trainPlaced={!!trainAt}
           canCommit={canCommit}
           onUndo={undo}
@@ -202,6 +225,17 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           onEndPhase={endPhase}
           onEndTurn={endTurn}
         />
+        {asking && tripPlan && (
+          <TripDialog
+            plan={tripPlan}
+            goal={tripGoal(game, plan)}
+            onGo={(skipBuild) => {
+              startTrip({ path: plan, skipBuild });
+              setPlan([]);
+            }}
+            onClose={() => setAsking(false)}
+          />
+        )}
         {conn.error && (
           <div className="toast" role="alert" onClick={conn.clearError}>
             {conn.error}
@@ -291,6 +325,119 @@ function useSharePointer(conn: GameConnection, seat: PlayerId | null, plan: read
   }, [seat, plan, spot, point]);
 }
 
+/** A trip under way, in a line. */
+function tripStatus(game: GameState, me: PlayerId, trip: Trip, note: string | null): string {
+  const n = turnsLeft(game, me, trip);
+  const left = n > 0 ? `, about ${n} more turn${n === 1 ? '' : 's'}` : '';
+  return `Auto-move to ${tripGoal(game, trip.path)}${left}${note ? ` (waiting: ${note})` : ''}`;
+}
+
+/**
+ * Trips of the seats on this device, by seat. While one is under way, each of
+ * that seat's turns moves the train on, once, as if the player had done it.
+ */
+function useTrips(conn: GameConnection, game: GameState, me: PlayerId | null, myTurn: boolean) {
+  const { roomId, status, intent } = conn;
+  const [trips, setTrips] = useState<Trips>(() => loadTrips(roomId));
+  const [note, setNote] = useState<{ seat: string; text: string } | null>(null);
+  useEffect(() => saveTrips(roomId, trips), [roomId, trips]);
+
+  const drop = useCallback((seat: string) => setTrips(({ [seat]: _gone, ...rest }) => rest), []);
+  const trip = (me && trips[me]) || null;
+
+  // One go per phase of a turn: after an undo the player is back in charge.
+  const done = useRef<string | null>(null);
+  const at = `${me}/${game.turn.round ?? 0}/${game.turn.seq ?? 0}/${game.turn.phase}`;
+  // Why a trip stopped is news for one phase only.
+  useEffect(() => {
+    if (!trip) setNote(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the phase changes
+  }, [at]);
+  useEffect(() => {
+    if (!me || !trip || !myTurn || status !== 'connected' || done.current === at) return;
+    const step = tripStep(game, me, trip);
+    if (step.kind === 'none') return;
+    done.current = at;
+    if (step.kind === 'wait') {
+      setNote({ seat: me, text: step.reason });
+      return;
+    }
+    if (step.kind === 'stop') setNote({ seat: me, text: `Auto-move stopped: ${step.reason}` });
+    else {
+      setNote(null);
+      step.actions.forEach(intent);
+    }
+    if (step.kind !== 'go') drop(me);
+  }, [me, trip, myTurn, status, at, game, intent, drop]);
+
+  const startTrip = useCallback(
+    (t: Trip) => {
+      if (!me) return;
+      done.current = null;
+      setNote(null);
+      setTrips((all) => ({ ...all, [me]: t }));
+    },
+    [me],
+  );
+  const stopTrip = useCallback(() => {
+    if (!me) return;
+    setNote(null);
+    drop(me);
+  }, [me, drop]);
+
+  return { trip, tripNote: note && note.seat === me ? note.text : null, startTrip, stopTrip };
+}
+
+/** Asks before setting out on a move of several turns. */
+function TripDialog(props: { plan: TripPlan; goal: string; onGo: (skipBuild: boolean) => void; onClose: () => void }) {
+  const { plan, goal } = props;
+  const ref = useRef<HTMLDialogElement>(null);
+  const [skipBuild, setSkipBuild] = useState(false);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} className="menu" onClose={props.onClose} onClick={(e) => e.target === ref.current && props.onClose()}>
+      <div className="stack">
+        <h3>This will take about {plan.turns} turns</h3>
+        <p>
+          It is {plan.steps} mileposts to {goal}. Your train will drive on by itself at each of your turns. You can stop
+          it at any time.
+        </p>
+        {plan.fee !== undefined && (
+          <p className="notice">
+            Part of the way is other players’ track: that costs ${plan.fee} per owner for every turn you are on it.
+          </p>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={skipBuild} onChange={(e) => setSkipBuild(e.target.checked)} />
+          End my turns for me on the way (no building)
+        </label>
+        <button type="button" onClick={() => props.onGo(skipBuild)}>
+          Continue
+        </button>
+        <button type="button" className="ghost" onClick={props.onClose}>
+          Cancel
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/** A planned route's cost, also when it is more than this turn allows. */
+function trackStatus(game: GameState, cash: number, p: TrackPreview): string {
+  const segments = (n: number): string => `${n} segment${n === 1 ? '' : 's'}`;
+  if (p.ok) return `Build ${segments(p.actions.length)} for $${p.total}`;
+  if (!p.whole) return p.error!;
+  const { total, turns } = p.whole;
+  const left = game.ruleset.buildBudgetPerTurn - game.turn.spentThisTurn;
+  const why =
+    total > left
+      ? `$${left} left to build with this turn, so about ${turns} turns`
+      : total <= cash
+        ? p.error!
+        : null;
+  return [`Total $${total} for ${segments(p.whole.segments)}`, why, total > cash ? `you have $${cash}` : null].filter(Boolean).join(' · ');
+}
+
 function ActionBar(props: {
   game: GameState;
   active: Player;
@@ -301,6 +448,10 @@ function ActionBar(props: {
   canUndoAction: boolean;
   trackPreview: ReturnType<typeof previewTrack> | null;
   movePreview: ReturnType<typeof previewMove> | null;
+  tripPlan: TripPlan | null;
+  /** The trip under way, or why the last one stopped. */
+  tripStatus: string | null;
+  onStopTrip: (() => void) | null;
   trainPlaced: boolean;
   canCommit: boolean;
   onUndo: () => void;
@@ -321,15 +472,17 @@ function ActionBar(props: {
     status = props.activeIsBot ? `${active.name} (computer) is playing…` : `Waiting for ${active.name}…`;
   } else if (mode === 'build') {
     if (trackPreview) {
-      status = trackPreview.ok
-        ? `Build ${trackPreview.actions.length} segment${trackPreview.actions.length === 1 ? '' : 's'} for $${trackPreview.total}`
-        : trackPreview.error!;
+      status = trackStatus(game, active.cash, trackPreview);
       tone = trackPreview.ok ? 'ok' : 'bad';
     } else {
       status = props.planLength === 1 ? 'Now tap or drag to where the track should go' : 'Drag from a city or your track to plan';
     }
   } else if (mode === 'move') {
-    if (movePreview && props.planLength > (props.trainPlaced ? 1 : 0)) {
+    if (props.tripPlan) {
+      const { steps, turns } = props.tripPlan;
+      status = `${steps} mileposts: about ${turns} turns`;
+      tone = 'ok';
+    } else if (movePreview && props.planLength > (props.trainPlaced ? 1 : 0)) {
       status = movePreview.ok
         ? props.trainPlaced
           ? `Move ${movePreview.steps} · ${movePreview.remaining} left${movePreview.fee ? ` · $${movePreview.fee} to use others' track` : ''}`
@@ -373,6 +526,16 @@ function ActionBar(props: {
       <div className={`ab-status ${tone}`} aria-live="polite">
         {status}
       </div>
+      {props.tripStatus && (
+        <div className="ab-trip" role="status">
+          <span className="grow">{props.tripStatus}</span>
+          {props.onStopTrip && (
+            <button type="button" className="secondary" onClick={props.onStopTrip}>
+              Stop
+            </button>
+          )}
+        </div>
+      )}
       {myTurn && (
         <div className="ab-buttons">
           <button
@@ -391,7 +554,7 @@ function ActionBar(props: {
                 Clear
               </button>
               <button type="button" onClick={props.onCommit} disabled={!props.canCommit}>
-                {mode === 'build' ? 'Build' : props.trainPlaced ? 'Move' : 'Place'}
+                {mode === 'build' ? 'Build' : props.tripPlan ? 'Move…' : props.trainPlaced ? 'Move' : 'Place'}
               </button>
             </>
           )}

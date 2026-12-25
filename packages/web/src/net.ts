@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Action, BotLevel, Coord, GameState } from '@librerails/core';
+import type { Action, BotLevel, Coord, GameState, WinGoal } from '@librerails/core';
 // Type-only: erased at build time, so no server code reaches the browser.
 import type { PointerSpot, RoomView, ServerMessage } from '../../server/src/protocol';
 
@@ -52,7 +52,7 @@ export interface GameConnection {
   /** Shared screens only: what a player is planning right now. */
   readonly pointer: RemotePointer | null;
   /** On a shared screen `firstName` is ignored: nobody sits down. */
-  createRoom(mapId: string, firstName: string, rulesetId?: string, disasters?: boolean): void;
+  createRoom(mapId: string, firstName: string, rulesetId?: string, disasters?: boolean, win?: WinGoal): void;
   joinRoom(roomId: string, name: string): void;
   /** Shared screens: show a room (by its code). */
   watchRoom(roomId: string): void;
@@ -302,13 +302,14 @@ export function useGameConnection(opts: ConnectionOptions = {}): GameConnection 
       seats,
       error,
       chat,
-      createRoom(mapId, firstName, rulesetId, disasters) {
+      createRoom(mapId, firstName, rulesetId, disasters, win) {
         pendingNames.current = watchMode ? [] : [firstName];
         send({
           type: 'CreateRoom',
           mapId,
           ...(rulesetId ? { rulesetId } : {}),
           ...(disasters !== undefined ? { disasters } : {}),
+          ...(win ? { win } : {}),
         });
       },
       joinRoom(id, name) {

@@ -156,6 +156,16 @@ interface RoomTalk {
 /** Computer players who talk: those added as such, not seats people left. */
 const talkers = (room: Room): Seat[] => room.seats.filter((s) => s.bot && s.botLevel !== undefined);
 
+/** Who a message is meant for: by full name, else by a word of it ("Betty" for Boxcar Betty). */
+function namedIn(text: string, bots: readonly Seat[]): Seat | undefined {
+  const lower = text.toLowerCase();
+  // Longest name first: "Computer 12" also contains "Computer 1".
+  const full = [...bots].sort((a, b) => b.name.length - a.name.length).find((s) => lower.includes(s.name.toLowerCase()));
+  if (full) return full;
+  const said = new Set(lower.split(/[^\p{L}\p{N}]+/u));
+  return bots.find((s) => s.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 2 && said.has(w)));
+}
+
 export class Banter {
   private readonly rooms = new Map<string, RoomTalk>();
   private readonly random: () => number;
@@ -179,10 +189,7 @@ export class Banter {
   heard(room: Room, from: string, text: string): void {
     const bots = talkers(room);
     if (bots.length === 0) return;
-    const lower = text.toLowerCase();
-    // Longest name first: "Computer 12" also contains "Computer 1".
-    const named = [...bots].sort((a, b) => b.name.length - a.name.length).find((s) => lower.includes(s.name.toLowerCase()));
-    const speaker = named ?? this.pick(bots);
+    const speaker = namedIn(text, bots) ?? this.pick(bots);
     const talk = this.talk(room);
     // Someone typing several messages in a row gets one answer, to the last.
     clearTimeout(talk.answer);

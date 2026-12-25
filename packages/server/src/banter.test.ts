@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action, GameState } from '@librerails/core';
 import { loadBuiltinBoard } from '@librerails/mapfmt';
+import { BOT_NAMES } from './botNames.js';
 import { Banter, moodOf, REMARK_GAP_MS, TYPING_MS } from './banter.js';
 import { Hub, type Conn } from './hub.js';
 import { LIMITS, type ServerMessage } from './protocol.js';
@@ -17,7 +18,7 @@ afterEach(() => vi.useRealTimers());
 function table(bots: number, random: () => number = () => 0) {
   const room = Room.create('ABCDEF', 'demo-loop', new Date(0));
   room.addSeat('Ada');
-  for (let i = 0; i < bots; i++) room.addBot();
+  for (let i = 0; i < bots; i++) room.addBot('normal', () => 0);
   room.start(loadBuiltinBoard('demo-loop'), 3);
   const said: { seat: string; text: string }[] = [];
   const audience = { there: true };
@@ -55,9 +56,18 @@ describe('Banter: answering people', () => {
 
   it('lets the computer player who was named answer', () => {
     const { room, banter, said } = table(3);
-    banter.heard(room, 'p1', 'computer 3, you are slow');
+    banter.heard(room, 'p1', `${BOT_NAMES[2]!.toUpperCase()}, you are slow`);
     vi.runAllTimers();
     expect(said.map((s) => s.seat)).toEqual(['p4']);
+  });
+
+  it('knows them by first name or nickname', () => {
+    for (const word of BOT_NAMES[1]!.split(' ')) {
+      const { room, banter, said } = table(3);
+      banter.heard(room, 'p1', `hey ${word.toLowerCase()}!`);
+      vi.runAllTimers();
+      expect(said.map((s) => s.seat), word).toEqual(['p3']);
+    }
   });
 
   it('gives one answer to several messages in a row', () => {
@@ -88,8 +98,8 @@ describe('Banter: needling each other', () => {
     play(t, upgrade('p2'));
     vi.runAllTimers();
     expect(t.said.map((s) => s.seat)).toEqual(['p2', 'p3']);
-    expect(t.said[0]!.text).toContain('Computer 2');
-    expect(t.said[1]!.text).toContain('Computer 1');
+    expect(t.said[0]!.text).toContain(BOT_NAMES[1]);
+    expect(t.said[1]!.text).toContain(BOT_NAMES[0]);
   });
 
   it('does not flood the chat', () => {
