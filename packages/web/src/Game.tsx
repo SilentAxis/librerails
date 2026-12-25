@@ -219,6 +219,7 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
           active={active}
           activeIsBot={bots.has(active.id)}
           myTurn={myTurn}
+          sharedDevice={conn.seats.length > 1}
           mode={mode}
           planLength={plan.length}
           canUndoAction={conn.canUndo}
@@ -282,8 +283,9 @@ export function Game({ conn, game }: { conn: GameConnection; game: GameState }) 
               aria-selected={tab === t}
               className={tab === t ? 'tab active' : 'tab'}
               onClick={() => {
+                // On a phone, tapping the open tab again gives the map back.
+                setSheetOpen((open) => !(open && tab === t));
                 setTab(t);
-                setSheetOpen(true);
               }}
             >
               {t === 'turn' ? 'Train' : t[0]!.toUpperCase() + t.slice(1)}
@@ -453,6 +455,8 @@ function ActionBar(props: {
   active: Player;
   activeIsBot: boolean;
   myTurn: boolean;
+  /** Several players use this device, so say whose turn it is. */
+  sharedDevice: boolean;
   mode: PlanMode;
   planLength: number;
   canUndoAction: boolean;
@@ -534,6 +538,14 @@ function ActionBar(props: {
         )}
       </div>
       <div className={`ab-status ${tone}`} aria-live="polite">
+        {/* Phones have no room for the line above: its words go in front of these. */}
+        {myTurn && (
+          <span className="ab-inline">
+            {props.sharedDevice && <b>{active.name} </b>}
+            <span className="phase">{phaseLabel(game)}</span>
+            {' · '}
+          </span>
+        )}
         {status}
       </div>
       {props.tripStatus && (
