@@ -519,10 +519,10 @@ export function Board(props: BoardProps) {
       />
       {pulse && <div className="train-pulse" style={pulse} aria-hidden="true" />}
       <div className="zoom-controls">
-        <button type="button" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoomButton(1.25)}>
+        <button type="button" className="zoom-step" aria-label="Zoom in" title="Zoom in (+)" onClick={() => zoomButton(1.25)}>
           +
         </button>
-        <button type="button" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoomButton(0.8)}>
+        <button type="button" className="zoom-step" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoomButton(0.8)}>
           −
         </button>
         <button
