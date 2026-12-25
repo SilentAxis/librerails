@@ -109,6 +109,11 @@ function longHaul(all: readonly CommodityHauls[]): number {
   return Math.max(1, ds[Math.min(ds.length - 1, Math.floor(ds.length * 0.9))]!);
 }
 
+/** The distance a long haul covers on this board, in mileposts (at least 1). */
+export function longHaulOn(board: Board): number {
+  return longHaul(haulsByCommodity(board));
+}
+
 /**
  * Build a deterministic deck of demand cards from a board's cities and the
  * commodities they produce. Each offer asks for a commodity at a city that
