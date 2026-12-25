@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { tvUrl, type GameConnection } from './net';
 import { BOT_LEVELS, RULESETS, rulesetById } from '@librerails/core';
 import type { BotLevel } from '@librerails/core';
+import { useWinGoal, WinSettings, winSummary } from './WinSettings';
 
 export const LEVEL_NAME: Record<BotLevel, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
@@ -53,12 +54,13 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
   const playerMaps = maps.filter((m) => m.custom);
   const [rulesetId, setRulesetId] = useState(RULESETS[0]!.id!);
   const [disasters, setDisasters] = useState(() => localStorage.getItem(DISASTERS_KEY) !== 'off');
+  const goal = useWinGoal(rulesetId);
   const validName = name.trim().length > 0;
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
 
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim(), rulesetId, disasters);
+    if (validName && chosenMap) conn.createRoom(chosenMap, name.trim(), rulesetId, disasters, goal.win);
   };
   const join = (e: FormEvent) => {
     e.preventDefault();
@@ -114,6 +116,7 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
               ))}
             </select>
           </label>
+          <WinSettings goal={goal} />
           <label className="check">
             <input
               type="checkbox"
@@ -212,6 +215,7 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
             <div className="muted">
               Rules: {rulesetById(room.rulesetId).name}; disasters {room.disasters ? 'on' : 'off'}
             </div>
+            <div className="muted">To win: {winSummary(room)}</div>
           </div>
           <button type="button" className="secondary" onClick={() => void share()}>
             {copied ? 'Link copied' : 'Invite'}

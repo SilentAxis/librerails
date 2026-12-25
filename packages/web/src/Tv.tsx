@@ -23,6 +23,7 @@ import { inviteUrl, useGameConnection, type GameConnection } from './net';
 import { previewMove, previewTrack } from './planner';
 import { Qr } from './Qr';
 import { autoStartFrom } from './tvStart';
+import { useWinGoal, WinSettings, winSummary } from './WinSettings';
 
 export const TV_PATH = '/tv';
 
@@ -102,6 +103,7 @@ function TvHome({ conn }: { conn: GameConnection }) {
   const [mapId, setMapId] = useState('');
   const [rulesetId, setRulesetId] = useState(RULESETS[0]!.id!);
   const [disasters, setDisasters] = useState(true);
+  const goal = useWinGoal(rulesetId);
   const chosenMap = (maps.some((m) => m.id === mapId) && mapId) || maps[0]?.id || '';
   const validCode = /^[A-Za-z0-9]{6}$/.test(code.trim());
 
@@ -127,7 +129,7 @@ function TvHome({ conn }: { conn: GameConnection }) {
   };
   const create = (e: FormEvent) => {
     e.preventDefault();
-    if (chosenMap) conn.createRoom(chosenMap, '', rulesetId, disasters);
+    if (chosenMap) conn.createRoom(chosenMap, '', rulesetId, disasters, goal.win);
   };
 
   return (
@@ -163,6 +165,7 @@ function TvHome({ conn }: { conn: GameConnection }) {
               ))}
             </select>
           </label>
+          <WinSettings goal={goal} />
           <label className="check">
             <input type="checkbox" checked={disasters} onChange={(e) => setDisasters(e.target.checked)} />
             Disasters
@@ -237,6 +240,8 @@ function TvLobby({ conn }: { conn: GameConnection }) {
           <br />
           <span className="muted">
             {rulesetById(room.rulesetId).name} · disasters {room.disasters ? 'on' : 'off'}
+            <br />
+            To win: {winSummary(room)}
           </span>
         </p>
         <div className="tv-lobby-actions">

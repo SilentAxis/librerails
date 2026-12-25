@@ -8,7 +8,7 @@
  */
 
 import { BOT_TURN_ACTION_LIMIT, chooseBotAction, RULESETS } from '@librerails/core';
-import type { Action, Board, BotLevel, Coord, GameState } from '@librerails/core';
+import type { Action, Board, BotLevel, Coord, GameState, WinGoal } from '@librerails/core';
 import { Banter } from './banter.js';
 import { parseClientMessage, PROTOCOL_VERSION } from './protocol.js';
 import type { ClientMessage, PointerSpot, ServerMessage } from './protocol.js';
@@ -29,7 +29,7 @@ export interface HubOptions {
   readonly log?: (msg: string, err?: unknown) => void;
   /** Pause between computer moves, so people can follow them. Default 100 ms. */
   readonly botDelayMs?: number;
-  /** Dice for what computer players say in the chat, 0 ≤ x < 1. Default Math.random. */
+  /** Dice for computer players' names and what they say in the chat, 0 ≤ x < 1. Default Math.random. */
   readonly chatRandom?: () => number;
 }
 
@@ -138,7 +138,7 @@ export class Hub {
   private dispatch(conn: Conn, st: ConnState, msg: ClientMessage): string | void {
     switch (msg.type) {
       case 'CreateRoom':
-        return this.createRoom(conn, msg.mapId, msg.rulesetId, msg.disasters ?? true);
+        return this.createRoom(conn, msg.mapId, msg.rulesetId, msg.disasters ?? true, msg.win);
       case 'JoinRoom':
         return this.joinRoom(conn, st, msg);
       case 'LeaveSeat':
@@ -173,7 +173,7 @@ export class Hub {
     }
   }
 
-  private createRoom(conn: Conn, mapId: string, rulesetId?: string, disasters = true): string | void {
+  private createRoom(conn: Conn, mapId: string, rulesetId?: string, disasters = true, win?: WinGoal): string | void {
     if (this.rooms.size >= this.maxRooms) return 'the server is full';
     try {
       this.opts.loadBoard(mapId);
@@ -183,7 +183,7 @@ export class Hub {
     let id = newRoomId();
     while (this.rooms.has(id)) id = newRoomId();
     if (rulesetId !== undefined && !RULESETS.some((r) => r.id === rulesetId)) return `unknown rules: ${rulesetId}`;
-    const room = Room.create(id, mapId, this.now(), rulesetId, disasters);
+    const room = Room.create(id, mapId, this.now(), rulesetId, disasters, win);
     this.rooms.set(id, room);
     this.holders.set(id, new Map());
     this.persist(room);
@@ -293,7 +293,7 @@ export class Hub {
   private addBot(st: ConnState, roomId: string, level?: BotLevel): string | void {
     const room = this.hostRoom(st, roomId);
     if (typeof room === 'string') return room;
-    const added = room.addBot(level);
+    const added = room.addBot(level, this.opts.chatRandom);
     if (!added.ok) return added.error;
     this.persist(room);
     this.broadcastRoom(room);
