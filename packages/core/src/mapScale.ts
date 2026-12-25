@@ -4,23 +4,14 @@
 /**
  * Fitting a rules version to the size of a map. On a big map goods come from
  * far away, so the first line costs more track than the usual starting money
- * and build limit were meant for.
+ * and build limit were meant for. (Generated contracts pay more there too: see
+ * `payRates` in demand.ts.)
  */
 
 import type { Board, Ruleset } from './types.js';
-import { longHaulOn } from './demand.js';
-
-/** The long haul, in mileposts, that the rules' own amounts suit. */
-export const USUAL_LONG_HAUL = 32;
-/** However big the map, never more than this many times the usual amounts. */
-export const MAX_MAP_SCALE = 3;
+import { mapScale } from './demand.js';
 
 const roundTo = (x: number, step: number): number => Math.round(x / step) * step;
-
-/** How many times the usual distance goods travel on this map: 1 (also for small maps) to MAX_MAP_SCALE. */
-export function mapScale(board: Board): number {
-  return Math.min(MAX_MAP_SCALE, Math.max(1, longHaulOn(board) / USUAL_LONG_HAUL));
-}
 
 /**
  * The rules as played on this board: more starting money (to the nearest $10)

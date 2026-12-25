@@ -95,7 +95,7 @@ export interface DemandSettings {
   readonly size?: number;
   /** Offers printed on each card (default 3). */
   readonly offersPerCard?: number;
-  /** Lowest and highest payout of an offer (default 10 and 48). */
+  /** Lowest and highest payout of an offer (default 10 and 48, the latter more on big maps). */
   readonly minPayout?: number;
   readonly maxPayout?: number;
   /**

@@ -25,7 +25,9 @@ listing what it changes.
 **Big maps.** The $50 start and $20 build limit below suit maps where a long
 haul is about 32 mileposts. Where goods travel farther, both grow in
 proportion, up to three times (a map with hauls twice as long starts everyone
-with $100 and lets them build $40 a turn). Smaller maps keep the usual amounts.
+with $100 and lets them build $40 a turn). Contracts the
+game makes up pay more there too, unless the map sets its own payouts. Smaller
+maps keep the usual amounts.
 
 **Turn order.** Everyone starts with $50, a Freight and three demand cards.
 The player holding the single biggest payout goes first. The first two rounds

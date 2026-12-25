@@ -71,7 +71,7 @@ makes it. `generate` settings, all optional:
 | --- | --- | --- |
 | `size` | two cards per city, at least 24 | cards in the deck |
 | `offersPerCard` | 3 | offers on each card (1–6) |
-| `minPayout`, `maxPayout` | 10, 48 | payout range |
+| `minPayout`, `maxPayout` | 10, 48 | payout range; where long hauls are over 32 mileposts the default maximum grows in proportion, up to 144 |
 | `perMilepost` | — | fixed payout per milepost; without it a long haul on this map (the longest tenth) pays about `maxPayout` |
 
 Payouts vary by up to 10% either way, so equal distances do not all pay the
