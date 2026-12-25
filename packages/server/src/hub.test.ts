@@ -8,6 +8,7 @@ import type { ClientMessage, ServerMessage } from './protocol.js';
 import { MemorySnapshotStore } from './store.js';
 import { deckSizeFor, MAX_SEATS, Room } from './room.js';
 import { asPlayerId } from '@librerails/core';
+import { BOT_NAMES } from './botNames.js';
 
 class FakeConn implements Conn {
   readonly inbox: ServerMessage[] = [];
@@ -27,7 +28,7 @@ class FakeConn implements Conn {
 }
 
 function setup(store = new MemorySnapshotStore(), botDelayMs = 400) {
-  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42, botDelayMs });
+  const hub = new Hub({ store, loadBoard: loadBuiltinBoard, randomSeed: () => 42, botDelayMs, chatRandom: () => 0 });
   const conn = (): FakeConn => {
     const c = new FakeConn();
     hub.connect(c);
@@ -259,7 +260,7 @@ describe('Hub: computer players and quitting', () => {
     const view = a.last('RoomState')!.room;
     expect(view.seats.map((x) => [x.name, x.bot, x.connected])).toEqual([
       ['Ada', false, true],
-      ['Computer 1', true, true],
+      [BOT_NAMES[0], true, true],
     ]);
     join(b, roomId, 'Bob');
     send(b, { type: 'AddBot', roomId });
@@ -338,6 +339,37 @@ describe('Hub: computer players and quitting', () => {
     const { a, send, roomId } = room(true);
     send(a, { type: 'LeaveSeat', roomId, seat: 'p1' });
     expect(a.last('RoomState')!.room.host).toBeNull();
+  });
+});
+
+describe('choosing what it takes to win', () => {
+  it('plays to the goal the host chose, and tells everyone', () => {
+    const { conn, send, join, hub } = setup();
+    const a = conn();
+    send(a, { type: 'CreateRoom', mapId: 'demo-loop', win: { wealth: 400, cities: 'all' } });
+    const roomId = a.last('RoomCreated')!.roomId;
+    join(a, roomId, 'Ada');
+    expect(a.last('RoomState')!.room).toMatchObject({ wealthGoal: 400, cityGoal: 'all' });
+    send(a, { type: 'StartGame', roomId });
+    expect(hub.getRoom(roomId)!.game!.ruleset.wealthGoal).toBe(400);
+  });
+
+  it('goes by the rules when nothing is chosen', () => {
+    const { conn, createRoom, join } = setup();
+    const a = conn();
+    join(a, createRoom(a), 'Ada');
+    expect(a.last('RoomState')!.room).toMatchObject({ wealthGoal: 250, cityGoal: 'auto' });
+  });
+
+  it('refuses goals out of range', () => {
+    const { conn, send } = setup();
+    const a = conn();
+    for (const win of [{ wealth: 149 }, { wealth: 501 }, { wealth: 200.5 }, { wealth: '200' }, { cities: 'none' }, 5, null]) {
+      send(a, { type: 'CreateRoom', mapId: 'demo-loop', win });
+      expect(a.last('Error')?.error, JSON.stringify(win)).toMatch(/invalid CreateRoom: win/);
+      expect(a.last('RoomCreated')).toBeUndefined();
+      a.clear();
+    }
   });
 });
 

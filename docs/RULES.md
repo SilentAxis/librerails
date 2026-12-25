@@ -29,6 +29,11 @@ with $100 and lets them build $40 a turn). Contracts the
 game makes up pay more there too, unless the map sets its own payouts. Smaller
 maps keep the usual amounts.
 
+**The win.** The host may set the cash it takes to win ($150 to $500) and ask
+for all of the map's great cities, or all but one. Left alone, it is the number
+below, but on a big map (one where the amounts above grow) never more than all
+but one. Only great cities that track can join count.
+
 **Turn order.** Everyone starts with $50, a Freight and three demand cards.
 The player holding the single biggest payout goes first. The first two rounds
 are building only: round one runs in seat order, round two runs back the

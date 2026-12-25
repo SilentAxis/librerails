@@ -51,6 +51,29 @@ describe('previewTrack', () => {
     expect(p.actions).toHaveLength(2);
   });
 
+  it('totals a plan that is more than this turn allows', () => {
+    const g = game();
+    const tight = { ...g, ruleset: { ...g.ruleset, buildBudgetPerTurn: 5 } };
+    const p = previewTrack(tight, P1, [W, M, X, E]);
+    expect(p.ok).toBe(false);
+    expect(p.actions).toEqual([]);
+    expect(p.whole).toEqual({ total: 7, segments: 3, turns: 2 });
+  });
+
+  it('totals a plan the player cannot pay for, even one that would win', () => {
+    const g = game();
+    const poor = {
+      ...g,
+      ruleset: { ...g.ruleset, greatCitiesToWin: 1, wealthGoal: 100 },
+      players: g.players.map((x) => ({ ...x, cash: 5 })),
+    };
+    expect(previewTrack(poor, P1, [W, M, X, E]).whole).toEqual({ total: 7, segments: 3, turns: 1 });
+  });
+
+  it('gives no total for a plan the rules forbid', () => {
+    expect(previewTrack(game(), P1, [M, X, E]).whole).toBeUndefined();
+  });
+
   it('reports the engine refusal and blocks later segments', () => {
     const p = previewTrack(game(), P1, [M, X, E]);
     expect(p.ok).toBe(false);

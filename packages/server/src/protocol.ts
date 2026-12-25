@@ -8,8 +8,8 @@
  * its own room bookkeeping, and never trusts client-computed state.
  */
 
-import type { Action, BotLevel, Coord, GameState } from '@librerails/core';
-import { BOT_LEVELS } from '@librerails/core';
+import type { Action, BotLevel, CityGoal, Coord, GameState, WinGoal } from '@librerails/core';
+import { BOT_LEVELS, CITY_GOALS, isWealthGoal, WEALTH_GOAL } from '@librerails/core';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -19,7 +19,14 @@ export const PROTOCOL_VERSION = 1;
 
 export type ClientMessage =
   /** Create a new room in the lobby state. Does not join it. */
-  | { readonly type: 'CreateRoom'; readonly mapId: string; readonly rulesetId?: string; readonly disasters?: boolean }
+  | {
+      readonly type: 'CreateRoom';
+      readonly mapId: string;
+      readonly rulesetId?: string;
+      readonly disasters?: boolean;
+      /** What it takes to win; whatever is left out is as the rules say. */
+      readonly win?: WinGoal;
+    }
   /**
    * Take a new seat (`name`), or reclaim an existing seat after a disconnect
    * (`token`). One connection may hold several seats in the same room: that is
@@ -102,6 +109,10 @@ export interface RoomView {
   readonly rulesetId: string;
   /** Disaster cards are shuffled into the deck. */
   readonly disasters: boolean;
+  /** Cash it takes to win. */
+  readonly wealthGoal: number;
+  /** Great cities it takes to win. */
+  readonly cityGoal: CityGoal;
   readonly status: RoomStatus;
   readonly host: string | null;
   readonly seats: readonly SeatView[];
@@ -181,6 +192,10 @@ export function parseClientMessage(raw: string): Parsed {
       if (!str(v.mapId, LIMITS.idLength)) return bad('mapId');
       if (v.rulesetId !== undefined && !str(v.rulesetId, LIMITS.idLength)) return bad('rulesetId');
       if (v.disasters !== undefined && typeof v.disasters !== 'boolean') return bad('disasters');
+      if (v.win !== undefined && !isObj(v.win)) return bad('win');
+      if (v.win?.wealth !== undefined && !isWealthGoal(v.win.wealth))
+        return bad(`win.wealth must be a whole number from ${WEALTH_GOAL.min} to ${WEALTH_GOAL.max}`);
+      if (v.win?.cities !== undefined && !CITY_GOALS.includes(v.win.cities as CityGoal)) return bad('win.cities');
       return {
         ok: true,
         msg: {
@@ -188,6 +203,14 @@ export function parseClientMessage(raw: string): Parsed {
           mapId: v.mapId,
           ...(typeof v.rulesetId === 'string' ? { rulesetId: v.rulesetId } : {}),
           ...(typeof v.disasters === 'boolean' ? { disasters: v.disasters } : {}),
+          ...(v.win
+            ? {
+                win: {
+                  ...(v.win.wealth !== undefined ? { wealth: v.win.wealth as number } : {}),
+                  ...(v.win.cities !== undefined ? { cities: v.win.cities as CityGoal } : {}),
+                },
+              }
+            : {}),
         },
       };
 
