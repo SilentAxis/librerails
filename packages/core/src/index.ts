@@ -4,6 +4,7 @@
 export * from './types.js';
 export * from './rng.js';
 export * from './grid.js';
+export * from './geo.js';
 export * from './ruleset.js';
 export * from './actions.js';
 export * from './reduce.js';

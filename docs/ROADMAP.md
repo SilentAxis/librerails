@@ -99,8 +99,9 @@ with tests.
 - ✅ Trace over a picture in the editor: pin two places on it to where they
   are on the board and it is moved, turned and sized to match; the picture
   stays in the browser.
-- ✅ Disasters: blizzards, sandstorms, floods, derailments, strikes and
-  fighting, as cards in the contract deck, fitted to each map; on by default,
+- ✅ Disasters: blizzards, sandstorms, floods, derailments, strikes,
+  fighting and outbreaks, as cards in the contract deck, fitted to each map
+  and its climate; on by default,
   the host can turn them off.
 - ✅ Major cities drawn as red octagons, to stand out.
 - ✅ More detail on real-region maps: hills judged against the region itself,

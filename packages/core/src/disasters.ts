@@ -14,12 +14,14 @@
  * - derailment: trains there lose a load and miss their next move;
  * - strike: no goods are loaded or delivered at cities there;
  * - conflict: bridges there are blown up and trains there derail; no train
- *   may enter the area and no track may be built in it.
+ *   may enter the area and no track may be built in it;
+ * - outbreak: cities there are under quarantine, and no train may enter one.
  */
 
 import type {
   ActiveDisaster,
   Board,
+  BoardGeo,
   Coord,
   DemandCard,
   Disaster,
@@ -33,6 +35,7 @@ import type {
 import { coordKey, milepostAt, segmentKey } from './grid.js';
 import { bridgeCrossings } from './crossings.js';
 import { hexDistance } from './demand.js';
+import { latitudeAt } from './geo.js';
 import { nextInt, seedRng, type RngState } from './rng.js';
 
 /** Ground a blizzard snows in. */
@@ -47,6 +50,7 @@ export const DISASTER_NAMES: Readonly<Record<DisasterKind, string>> = {
   derailment: 'Derailment',
   strike: 'Strike',
   conflict: 'Fighting',
+  outbreak: 'Outbreak',
 };
 
 const inArea = (d: Disaster, c: Coord): boolean => hexDistance(d.center, c) <= d.radius;
@@ -60,6 +64,7 @@ function touches(d: Disaster, m: Milepost): boolean {
     case 'sandstorm':
       return SANDY.has(m.terrain);
     case 'strike':
+    case 'outbreak':
       return !!m.city;
     case 'conflict':
     case 'flood':
@@ -107,6 +112,11 @@ export function describeDisaster(d: Disaster): { title: string; effect: string }
         title: `Fighting around ${d.city}`,
         effect: `Bridges ${near} are blown up and trains there derail, losing a load and their next move. No train may go into the area and no track may be built in it.`,
       };
+    case 'outbreak':
+      return {
+        title: `Outbreak around ${d.city}`,
+        effect: `Cities ${near} are under quarantine: no train may go into them. A train already in one may load, deliver and leave.`,
+      };
   }
 }
 
@@ -144,7 +154,7 @@ export function entryBlocked(state: GameState, c: Coord): string | null {
   const m = milepostAt(state.board, c);
   if (!m) return null;
   for (const { disaster: d } of active(state)) {
-    if ((d.kind === 'sandstorm' || d.kind === 'conflict') && touches(d, m)) {
+    if ((d.kind === 'sandstorm' || d.kind === 'conflict' || d.kind === 'outbreak') && touches(d, m)) {
       return `no train may go there during the ${describeDisaster(d).title.toLowerCase()}`;
     }
   }
@@ -248,7 +258,28 @@ const WEIGHTS: Readonly<Record<DisasterKind, number>> = {
   derailment: 20,
   strike: 15,
   conflict: 15,
+  outbreak: 15,
 };
+
+/** Mountains nearer the equator than this see no blizzards (degrees of latitude). */
+const SNOW_LATITUDE = 30;
+/** The tropics, where an outbreak of fever may close the cities. */
+const TROPICS = 23.5;
+
+/**
+ * May it snow at this milepost? Tundra is cold wherever it is; mountains only
+ * away from the equator. A map that is no real place is taken to be temperate.
+ */
+function snowsAt(board: Board, m: Milepost): boolean {
+  if (m.terrain === 'tundra') return true;
+  return SNOWY.has(m.terrain) && Math.abs(latitudeAt(board, m.coord) ?? 90) >= SNOW_LATITUDE;
+}
+
+const isTropical = (board: Board, c: Coord): boolean => Math.abs(latitudeAt(board, c) ?? 90) <= TROPICS;
+
+/** Is there enough snowy ground around a place for a blizzard? */
+const blizzardFits = (board: Board, c: Coord): boolean =>
+  board.mileposts.filter((m) => hexDistance(m.coord, c) <= 4 && snowsAt(board, m)).length >= MIN_GROUND;
 
 /** Fewest of the ground a weather disaster needs around a city to be worth a card. */
 const MIN_GROUND = 4;
@@ -256,7 +287,8 @@ const MIN_GROUND = 4;
 /**
  * Disaster cards for a board: about one card in ten of a deck of
  * `contracts` cards, each centred on a city where it makes sense: blizzards
- * near snowy ground, sandstorms near desert, floods near bridges.
+ * near snowy ground, sandstorms near desert, floods near bridges, outbreaks in
+ * the tropics.
  */
 export function disasterCards(board: Board, seed: number, contracts: number): DemandCard[] {
   const cities = board.mileposts.filter((m) => m.city).sort((a, b) => a.city!.name.localeCompare(b.city!.name));
@@ -275,12 +307,13 @@ export function disasterCards(board: Board, seed: number, contracts: number): De
   };
   const big = cities.filter((c) => c.city!.size !== 'small');
   const candidates: Record<DisasterKind, { city: Milepost; radius: number }[]> = {
-    blizzard: cities.filter((c) => count(c, 4, (m) => SNOWY.has(m.terrain)) >= MIN_GROUND).map((city) => ({ city, radius: 4 })),
+    blizzard: cities.filter((c) => blizzardFits(board, c.coord)).map((city) => ({ city, radius: 4 })),
     sandstorm: cities.filter((c) => count(c, 4, (m) => SANDY.has(m.terrain)) >= MIN_GROUND).map((city) => ({ city, radius: 4 })),
     flood: cities.filter((c) => bridgesNear(c, 3) >= 3).map((city) => ({ city, radius: 3 })),
     derailment: (big.length > 0 ? big : cities).map((city) => ({ city, radius: 2 })),
     strike: (big.length > 0 ? big : cities).map((city) => ({ city, radius: 3 })),
     conflict: (big.length > 0 ? big : cities).map((city) => ({ city, radius: 3 })),
+    outbreak: (big.length > 0 ? big : cities).filter((c) => isTropical(board, c.coord)).map((city) => ({ city, radius: 3 })),
   };
   const total = Math.max(4, Math.min(24, Math.round(contracts / 10)));
   let rng: RngState = seedRng(seed ^ 0x5eed);
@@ -312,6 +345,25 @@ export function disasterCards(board: Board, seed: number, contracts: number): De
     });
   }
   return out;
+}
+
+/**
+ * Tell a game begun before boards knew their place where it lies, and swap
+ * the blizzards still in its deck that could never happen there: for an
+ * outbreak in the tropics, else a derailment. One already raging runs out by
+ * itself.
+ */
+export function settleDisasters(state: GameState, geo: BoardGeo): GameState {
+  const board: Board = { ...state.board, geo };
+  const demandDeck = state.demandDeck.map((card): DemandCard => {
+    const d = card.disaster;
+    if (d?.kind !== 'blizzard' || blizzardFits(board, d.center)) return card;
+    return {
+      ...card,
+      disaster: isTropical(board, d.center) ? { ...d, kind: 'outbreak', radius: 3 } : { ...d, kind: 'derailment', radius: 2 },
+    };
+  });
+  return { ...state, board, demandDeck };
 }
 
 /** The coord keys of a disaster's area, for tests and tools. */

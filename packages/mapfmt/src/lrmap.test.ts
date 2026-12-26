@@ -2,7 +2,9 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { describe, expect, it } from 'vitest';
+import { latitudeAt } from '@librerails/core';
 import { LRMAP_FORMAT, parseLrMap, serializeBoard } from './lrmap.js';
+import { GeoGrid } from './realworld/generate.js';
 
 const doc = {
   format: LRMAP_FORMAT,
@@ -28,6 +30,26 @@ describe('lrmap', () => {
     const board = parseLrMap(doc);
     const again = parseLrMap(serializeBoard(board));
     expect(again).toEqual(board);
+  });
+
+  it("keeps a real map's place on the globe, and drops a broken one", () => {
+    const geo = { lat0: -6.4, lon0: 21.2, spacingKm: 29, originQ: 66, originR: 52 };
+    const board = parseLrMap({ ...doc, geo });
+    expect(board.geo).toEqual(geo);
+    expect(parseLrMap(serializeBoard(board))).toEqual(board);
+    expect(parseLrMap({ ...doc, geo: { ...geo, lat0: 'north' } }).geo).toBeUndefined();
+    expect(parseLrMap(doc).geo).toBeUndefined();
+  });
+
+  it('agrees with the engine on latitude', () => {
+    for (const lat0 of [-41, -6.4, 0, 52, 78]) {
+      const geo = { lat0, lon0: 21.2, spacingKm: 29, originQ: 66, originR: 52 };
+      const board = parseLrMap({ ...doc, geo });
+      for (const [q, r] of [[66, 52], [0, 0], [10, 90], [120, 5]] as const) {
+        expect(latitudeAt(board, { q, r })).toBeCloseTo(new GeoGrid(geo).toLatLon(q, r).lat, 6);
+      }
+    }
+    expect(latitudeAt(parseLrMap(doc), { q: 0, r: 0 })).toBeNull();
   });
 
   it('rejects malformed input', () => {

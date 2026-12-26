@@ -236,6 +236,29 @@ describe('Hub: play', () => {
     expect(st.turn.phase).toBe('move');
     expect(hub2.getRoom(s.roomId)!.snapshot().log).toHaveLength(1);
   });
+
+  it('refits the disasters of a game from before maps told where they lie', async () => {
+    const s = started();
+    const snap = s.hub.getRoom(s.roomId)!.snapshot();
+    const blizzard = { id: 'disaster-1', offers: [], disaster: { kind: 'blizzard' as const, city: 'Eastburg', center: { q: 0, r: 0 }, radius: 4 } };
+    const old = { ...snap.game!, demandDeck: [blizzard, ...snap.game!.demandDeck] };
+    const geo = { lat0: -6, lon0: 21, spacingKm: 29, originQ: 0, originR: 0 };
+    const restart = async (disasters: boolean, loadBoard: (id: string) => ReturnType<typeof loadBuiltinBoard>) => {
+      const store = new MemorySnapshotStore();
+      await store.save({ ...snap, disasters, game: old, undoBase: old });
+      const hub = new Hub({ store, loadBoard });
+      expect(await hub.init()).toBe(1);
+      return hub.getRoom(s.roomId)!.snapshot();
+    };
+    const tropical = (id: string) => ({ ...loadBuiltinBoard(id), geo });
+    const after = await restart(true, tropical);
+    expect(after.game!.demandDeck[0]!.disaster!.kind).toBe('outbreak');
+    expect(after.undoBase!.demandDeck[0]!.disaster!.kind).toBe('outbreak');
+    expect(after.game!.players).toEqual(old.players);
+    // Nothing to go by: the game is left as it was.
+    expect((await restart(true, loadBuiltinBoard)).game).toEqual(old);
+    expect((await restart(true, () => { throw new Error('gone'); })).game).toEqual(old);
+  });
 });
 
 describe('Hub: computer players and quitting', () => {

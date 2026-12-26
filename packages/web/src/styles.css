@@ -342,7 +342,10 @@ input.code { letter-spacing: 4px; font-family: ui-monospace, monospace; text-tra
 .key-dest { color: rgb(74, 163, 255); font-weight: 600; }
 
 .chat { display: flex; flex-direction: column; gap: 8px; height: 100%; }
-.chat-log { flex: 1; overflow: auto; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.chat-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+/* A few messages sit at the bottom, by the box; more of them scroll. */
+.chat-log > :first-child { margin-top: auto; }
+.chat-log > div { overflow-wrap: anywhere; }
 
 /* ---- Phones and portrait tablets: the panel becomes a bottom sheet ---- */
 

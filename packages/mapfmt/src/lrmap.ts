@@ -4,6 +4,7 @@
 import type {
   Board,
   BoardDemand,
+  BoardGeo,
   BoardLayout,
   CitySize,
   Coord,
@@ -56,24 +57,15 @@ export interface LrMapFile {
   /** The map's card set: written cards, generator settings, or both. */
   readonly demand?: LrDemand;
   /**
-   * Where a real-world map lies on the globe, for the editor (suggesting goods
-   * for a new city, lining up a picture). Games ignore it.
+   * Where a real-world map lies on the globe: for the editor (suggesting goods
+   * for a new city, lining up a picture), and for disasters that suit the
+   * climate.
    */
   readonly geo?: LrGeo;
 }
 
-/**
- * The grid of a real-world map: an azimuthal equal-area projection around
- * `lat0, lon0`; mileposts `spacingKm` apart; the projection's centre at axial
- * `originQ, originR`.
- */
-export interface LrGeo {
-  readonly lat0: number;
-  readonly lon0: number;
-  readonly spacingKm: number;
-  readonly originQ: number;
-  readonly originR: number;
-}
+/** The grid of a real-world map (see BoardGeo in core). */
+export type LrGeo = BoardGeo;
 
 export interface LrOffer {
   readonly commodity: string;
@@ -225,6 +217,15 @@ function parseTrackLinks(raw: unknown, mileposts: readonly Milepost[]): TrackLin
   });
 }
 
+/** A map's place on the globe. A broken one is left out: the map plays without it. */
+function parseGeo(raw: unknown): BoardGeo | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { lat0, lon0, spacingKm, originQ, originR } = raw as Record<string, unknown>;
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (!num(lat0) || !num(lon0) || !num(originQ) || !num(originR) || !positive(spacingKm) || Math.abs(lat0) > 90) return undefined;
+  return { lat0, lon0, spacingKm, originQ, originR };
+}
+
 /** Parse and validate an untrusted JSON value into an engine Board. */
 export function parseLrMap(json: unknown): Board {
   const root = asRecord(json, 'document');
@@ -287,6 +288,8 @@ export function parseLrMap(json: unknown): Board {
   const demand = root['demand'] === undefined ? undefined : parseDemand(root['demand'], mileposts);
   const trackLinks = root['trackLinks'] === undefined ? [] : parseTrackLinks(root['trackLinks'], mileposts);
 
+  const geo = parseGeo(root['geo']);
+
   return {
     id: root['id'],
     name: root['name'],
@@ -295,6 +298,7 @@ export function parseLrMap(json: unknown): Board {
     ...(features && features.length > 0 ? { features } : {}),
     ...(trackLinks.length > 0 ? { trackLinks } : {}),
     ...(demand ? { demand } : {}),
+    ...(geo ? { geo } : {}),
   };
 }
 
@@ -324,6 +328,7 @@ export function serializeBoard(
       : {}),
     ...(board.trackLinks?.length ? { trackLinks: board.trackLinks } : {}),
     ...(board.demand ? { demand: serializeDemand(board.demand) } : {}),
+    ...(board.geo ? { geo: board.geo } : {}),
   };
 }
 

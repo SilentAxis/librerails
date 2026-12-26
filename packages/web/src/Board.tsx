@@ -110,6 +110,7 @@ export const DISASTER_COLOR: Record<DisasterKind, string> = {
   derailment: '#ff8a3d',
   strike: '#c77dff',
   conflict: '#ff4a4a',
+  outbreak: '#8fd14f',
 };
 const DISASTER_TINT: Record<DisasterKind, string> = Object.fromEntries(
   Object.entries(DISASTER_COLOR).map(([k, c]) => [k, `${c}55`]),

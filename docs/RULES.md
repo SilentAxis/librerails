@@ -105,10 +105,15 @@ It lasts until the turn of the player who drew it comes round again:
 | Derailment | Every train in the area loses a load and misses its owner's next move. |
 | Strike | No goods are loaded or delivered at cities in the area. |
 | Fighting | Bridges in the area are blown up and trains there derail; no train may go into the area and no track may be built in it. |
+| Outbreak | Cities in the area are under quarantine: no train may go into one. A train already there may load, deliver and leave. |
 
 Destroyed track is gone: its owner may build it again once the disaster is
 over. A map only gets the disasters that fit it: blizzards near snowy
-ground, sandstorms near desert, floods near bridges.
+ground, sandstorms near desert, floods near bridges, outbreaks in the tropics.
+On a map made from real geography, mountains within 30 degrees of the equator
+do not count as snowy; tundra always does. Maps without a place on the globe
+(drawn by hand or imported) are taken to be temperate: they can have blizzards
+but no outbreaks.
 
 ## House rules
 

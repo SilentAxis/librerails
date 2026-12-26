@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The LibreRails contributors
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   asPlayerId,
   greatCitiesNeeded,
@@ -915,10 +915,32 @@ function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; 
 
 function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: PlayerId | null }) {
   const [text, setText] = useState('');
+  const log = useRef<HTMLDivElement>(null);
+  // Follow the conversation, unless the reader has scrolled back in it.
+  const following = useRef(true);
+  const toEnd = () => {
+    const el = log.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  };
+  useLayoutEffect(toEnd, [conn.chat]);
+  useEffect(() => {
+    // A phone's keyboard or a turned screen changes the height: stay at the end.
+    if (!log.current || typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(toEnd);
+    seen.observe(log.current);
+    return () => seen.disconnect();
+  }, []);
   const nameOf = (id: string) => game.players.find((p) => p.id === asPlayerId(id))?.name ?? id;
   return (
     <div className="chat">
-      <div className="chat-log">
+      <div
+        className="chat-log"
+        ref={log}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
         {conn.chat.length === 0 && <p className="muted">No messages yet.</p>}
         {conn.chat.map((l, i) => (
           <div key={i}>
@@ -932,6 +954,7 @@ function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: P
           onSubmit={(e) => {
             e.preventDefault();
             if (text.trim()) {
+              following.current = true;
               conn.say(me, text.trim());
               setText('');
             }
