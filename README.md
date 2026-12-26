@@ -56,8 +56,10 @@ menu** keeps your seat: enter the room code again to return.
 ### Winning
 
 When you create a game, choose the cash it takes to win ($150 to $500) and how
-many great cities to join: all, all but one, or as the rules say, which is
-never quite all of them on a big map.
+many great cities to join: the standard number (6 in the classic rules), all but
+one, or all. Each choice shows what it comes to on your map, such as 6 of 10.
+During a game, **Menu → Rules of this game** lists what it is played by: the
+win, costs, limits, trains and disasters.
 
 ### Long moves
 

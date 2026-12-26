@@ -2,18 +2,35 @@
 // Copyright (C) 2026 The LibreRails contributors
 
 import { useState } from 'react';
-import { CITY_GOALS, rulesetById, WEALTH_GOAL } from '@librerails/core';
-import type { CityGoal, WinGoal } from '@librerails/core';
+import { CITY_GOALS, citiesToJoin, rulesetById, WEALTH_GOAL } from '@librerails/core';
+import type { CityGoal, GreatCityCount, WinGoal } from '@librerails/core';
 
-const CITY_GOAL_NAME: Record<CityGoal, string> = {
-  auto: 'As the rules say (one fewer on big maps)',
-  'all-but-one': 'All but one',
-  all: 'All of them',
-};
+/**
+ * A choice of great cities, with what it comes to on the chosen map: "All but
+ * one (9 of 10)". Without the map's count (still loading) only the name.
+ */
+export function cityGoalLabel(goal: CityGoal, usual: number, map?: GreatCityCount): string {
+  const name = { auto: 'Standard', 'all-but-one': 'All but one', all: 'All of them' }[goal];
+  if (!map) return name;
+  const n = citiesToJoin(goal, usual, map);
+  // Cities across the sea cannot be joined, so "all" may be fewer than there are.
+  return `${name} (${n} of ${map.total})`;
+}
 
-/** How a room's win condition reads, before the map's cities are counted. */
-export function winSummary(room: { readonly wealthGoal: number; readonly cityGoal: CityGoal }): string {
-  const cities = { auto: 'the great cities', 'all-but-one': 'all great cities but one', all: 'all great cities' }[room.cityGoal];
+/** "any 6 of the 10 great cities", or "all 5 great cities". */
+export function citiesPhrase(n: number, total: number): string {
+  if (n < total) return `any ${n} of the ${total} great cities`;
+  return total === 1 ? 'the great city' : `all ${total} great cities`;
+}
+
+/** How a room's win condition reads, before the game starts. */
+export function winSummary(
+  room: { readonly wealthGoal: number; readonly cityGoal: CityGoal; readonly rulesetId: string },
+  map?: GreatCityCount,
+): string {
+  const named = { auto: 'the great cities', 'all-but-one': 'all great cities but one', all: 'all great cities' }[room.cityGoal];
+  const n = map && citiesToJoin(room.cityGoal, rulesetById(room.rulesetId).greatCitiesToWin, map);
+  const cities = map && n !== undefined ? citiesPhrase(n, map.total) : named;
   return `join ${cities} and hold $${room.wealthGoal}`;
 }
 
@@ -25,7 +42,8 @@ export function useWinGoal(rulesetId: string): { win: WinGoal; wealth: number; s
   return { win: { wealth, cities }, wealth, setWealth, cities, setCities };
 }
 
-export function WinSettings({ goal }: { goal: ReturnType<typeof useWinGoal> }) {
+export function WinSettings({ goal, rulesetId, map }: { goal: ReturnType<typeof useWinGoal>; rulesetId: string; map?: GreatCityCount | undefined }) {
+  const usual = rulesetById(rulesetId).greatCitiesToWin;
   return (
     <>
       <label className="field">
@@ -47,7 +65,7 @@ export function WinSettings({ goal }: { goal: ReturnType<typeof useWinGoal> }) {
         <select value={goal.cities} onChange={(e) => goal.setCities(e.target.value as CityGoal)}>
           {CITY_GOALS.map((c) => (
             <option key={c} value={c}>
-              {CITY_GOAL_NAME[c]}
+              {cityGoalLabel(c, usual, map)}
             </option>
           ))}
         </select>
