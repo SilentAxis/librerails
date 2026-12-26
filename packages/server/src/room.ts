@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById, rulesetForBoard, withWinGoal } from '@librerails/core';
+import { asGameId, buildDemandDeck, createGame, disasterCards, reduce, RULESETS, rulesetById, rulesetForBoard, settleDisasters, withWinGoal } from '@librerails/core';
 import type { BotLevel, WinGoal } from '@librerails/core';
 import type { Action, Board, DemandCard, GameState } from '@librerails/core';
 import { pickBotName } from './botNames.js';
@@ -127,6 +127,27 @@ export class Room {
     }
     if (!ROOM_ID_RE.test(snap.id)) throw new Error(`invalid room id ${snap.id}`);
     return new Room(snap);
+  }
+
+  /**
+   * A game begun before boards knew where on the globe they lie: take the
+   * place from its map, so the disasters still to come suit the climate.
+   */
+  settle(loadBoard: (mapId: string) => Board): void {
+    const { game, undoBase, disasters, status, mapId } = this.snap;
+    if (status !== 'playing' || !disasters || !game || game.board.geo) return;
+    let geo: Board['geo'];
+    try {
+      geo = loadBoard(mapId).geo;
+    } catch {
+      return; // The map is gone; the game goes on as it was.
+    }
+    if (!geo) return;
+    this.snap = {
+      ...this.snap,
+      game: settleDisasters(game, geo),
+      ...(undoBase ? { undoBase: settleDisasters(undoBase, geo) } : {}),
+    };
   }
 
   get id(): string {

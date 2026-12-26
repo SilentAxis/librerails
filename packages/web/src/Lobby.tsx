@@ -126,7 +126,7 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
                 localStorage.setItem(DISASTERS_KEY, e.target.checked ? 'on' : 'off');
               }}
             />
-            Disasters: blizzards, floods, derailments, strikes and fighting
+            Disasters to suit the map: floods, strikes, blizzards where it snows, outbreaks in the tropics
           </label>
           {maps.find((m) => m.id === chosenMap)?.imported && (
             <p className="notice" role="note">

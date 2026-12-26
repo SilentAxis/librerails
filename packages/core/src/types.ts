@@ -78,6 +78,19 @@ export interface TrackLink {
   readonly gradeCost?: number;
 }
 
+/**
+ * The grid of a real-world map: an azimuthal equal-area projection around
+ * `lat0, lon0`; mileposts `spacingKm` apart; the projection's centre at axial
+ * `originQ, originR`.
+ */
+export interface BoardGeo {
+  readonly lat0: number;
+  readonly lon0: number;
+  readonly spacingKm: number;
+  readonly originQ: number;
+  readonly originR: number;
+}
+
 export interface Board {
   readonly id: string;
   readonly name: string;
@@ -87,6 +100,8 @@ export interface Board {
   readonly trackLinks?: readonly TrackLink[];
   /** The map's own contracts; without it a deck is generated with defaults. */
   readonly demand?: BoardDemand;
+  /** Where a real-world map lies on the globe: its disasters suit the climate there. */
+  readonly geo?: BoardGeo;
 }
 
 /** How a generated deck of demand cards is made. Every field is optional. */
@@ -149,7 +164,7 @@ export interface DemandCard {
 /* Disasters                                                           */
 /* ------------------------------------------------------------------ */
 
-export type DisasterKind = 'blizzard' | 'sandstorm' | 'flood' | 'derailment' | 'strike' | 'conflict';
+export type DisasterKind = 'blizzard' | 'sandstorm' | 'flood' | 'derailment' | 'strike' | 'conflict' | 'outbreak';
 
 /** A disaster strikes the mileposts within `radius` steps of a city. */
 export interface Disaster {

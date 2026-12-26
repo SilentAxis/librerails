@@ -84,6 +84,7 @@ export class Hub {
     for (const snap of await this.opts.store.loadAll()) {
       try {
         const room = Room.restore(snap);
+        room.settle(this.opts.loadBoard);
         this.rooms.set(room.id, room);
         this.holders.set(room.id, new Map());
       } catch (err) {

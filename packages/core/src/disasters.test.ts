@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Action } from './actions.js';
-import { disasterCards, drawContract, strike } from './disasters.js';
+import { disasterCards, drawContract, settleDisasters, strike } from './disasters.js';
 import { createGame } from './game.js';
 import { reduce } from './reduce.js';
 import { CLASSIC_RULESET } from './ruleset.js';
@@ -141,6 +141,18 @@ describe('disasters', () => {
     expect(tryAct(s, { type: 'LOAD', player: P1, commodity: 'Steel' }).ok).toBe(false);
   });
 
+  it('an outbreak closes cities to trains, but lets one inside work and leave', () => {
+    const contract: DemandCard = { id: 'c1', offers: [{ commodity: 'Steel', city: 'Beta', payout: 20 }] };
+    const near = hit(game({ players: [player('p1', { train: at(3) }), player('p2')] }), 'outbreak', 'Beta', C(5), 1);
+    expect(tryAct(near, move([C(3), C(4)])).ok).toBe(true);
+    const r = tryAct(near, move([C(3), C(4), C(5)]));
+    expect(r.ok ? '' : r.error).toMatch(/outbreak/);
+    const inside = hit(game({ players: [player('p1', { train: at(5, ['Steel']), hand: [contract] }), player('p2')] }), 'outbreak', 'Beta', C(5), 1);
+    expect(tryAct(inside, { type: 'UNLOAD', player: P1, commodity: 'Steel', cardId: 'c1' }).ok).toBe(true);
+    expect(tryAct(inside, { type: 'LOAD', player: P1, commodity: 'Steel' }).ok).toBe(true);
+    expect(tryAct(inside, move([C(5), C(4)])).ok).toBe(true);
+  });
+
   it('fighting blows up bridges, derails trains and closes the area', () => {
     const s = hit(game({ players: [player('p1', { train: at(6, ['Steel']) }), player('p2', { train: at(1) })] }), 'conflict', 'Gamma', C(7), 2);
     expect(s.track.some((t) => t.a.q === 5 && t.b.q === 6)).toBe(false);
@@ -214,5 +226,41 @@ describe('disaster cards for a map', () => {
     const snowy: Board = { ...board, mileposts: board.mileposts.map((m) => (m.city ? m : { ...m, terrain: 'tundra' })) };
     const kinds = disasterCards(snowy, 1, 240).map((c) => c.disaster!.kind);
     expect(kinds).toContain('blizzard');
+  });
+
+  describe('and its climate', () => {
+    const geo = (lat0: number) => ({ lat0, lon0: 20, spacingKm: 30, originQ: 3, originR: 0 });
+    const hills: Board = { ...board, mileposts: board.mileposts.map((m) => (m.city ? m : { ...m, terrain: 'mountain' })) };
+    const kinds = (b: Board) => new Set(disasterCards(b, 1, 240).map((c) => c.disaster!.kind));
+
+    it('mountains see blizzards in the north and south, outbreaks near the equator', () => {
+      for (const lat of [47, -40]) {
+        expect(kinds({ ...hills, geo: geo(lat) })).toContain('blizzard');
+        expect(kinds({ ...hills, geo: geo(lat) })).not.toContain('outbreak');
+      }
+      for (const lat of [-6, 10]) {
+        expect(kinds({ ...hills, geo: geo(lat) })).not.toContain('blizzard');
+        expect(kinds({ ...hills, geo: geo(lat) })).toContain('outbreak');
+      }
+      // Between the two: neither.
+      expect(kinds({ ...hills, geo: geo(27) })).not.toContain('blizzard');
+      expect(kinds({ ...hills, geo: geo(27) })).not.toContain('outbreak');
+    });
+
+    it('a map that is no real place is temperate', () => {
+      expect(kinds(hills)).toContain('blizzard');
+      expect(kinds(hills)).not.toContain('outbreak');
+    });
+
+    it('a game already begun swaps the blizzards that could not happen', () => {
+      const deck = [card('blizzard', 'Beta', C(5), 4), card('flood', 'Beta', C(5), 3)];
+      const s = game({ board: hills, demandDeck: deck });
+      const kindsAt = (lat: number) => settleDisasters(s, geo(lat)).demandDeck.map((c) => c.disaster!.kind);
+      expect(kindsAt(-6)).toEqual(['outbreak', 'flood']);
+      expect(kindsAt(27)).toEqual(['derailment', 'flood']);
+      expect(kindsAt(47)).toEqual(['blizzard', 'flood']);
+      expect(settleDisasters(s, geo(-6)).demandDeck.map((c) => c.id)).toEqual(deck.map((c) => c.id));
+      expect(settleDisasters(s, geo(-6)).board.geo).toEqual(geo(-6));
+    });
   });
 });
