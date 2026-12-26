@@ -20,6 +20,8 @@ import type { Action, Coord, GameState, Player, PlayerId } from '@librerails/cor
 import { Board, type BoardFocus, type BoardHighlight, type PlanMode } from './Board';
 import { DisasterNews, DisasterStrip } from './Disasters';
 import { BoardIndex } from './geometry';
+import { gameRules } from './gameRules';
+import { citiesPhrase } from './WinSettings';
 import { tvUrl, type GameConnection } from './net';
 import { extendPath, previewMove, previewTrack, suggestBuildRoute, suggestMoveRoute, type TrackPreview } from './planner';
 import { loadTrips, planTrip, saveTrips, tripGoal, tripStep, turnsLeft, type Trip, type TripPlan, type Trips } from './trip';
@@ -905,7 +907,7 @@ function Players({ game, conn, bots }: { game: GameState; conn: GameConnection; 
         </div>
       ))}
       <p className="hint">
-        {game.ruleset.name ?? 'Rules'}: to win, join {greatCitiesNeeded(game)} great cities in one unbroken line and hold $
+        {game.ruleset.name ?? 'Rules'}: to win, join {citiesPhrase(greatCitiesNeeded(game), game.board.mileposts.filter((m) => m.city?.great).length)} in one unbroken line and hold $
         {wealthGoal(game)}
         {game.ruleset.equalTurns ? ' at the end of your turn; the round is then finished and the most cash wins.' : '.'}
       </p>
@@ -975,13 +977,14 @@ function Chat({ conn, game, me }: { conn: GameConnection; game: GameState; me: P
 /** The in-game menu: step away (keep your seat) or quit for good. */
 export function GameMenu({ conn }: { conn: GameConnection }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [page, setPage] = useState<'menu' | 'rules' | 'quit'>('menu');
+  const game = conn.game;
   const held = conn.room?.seats.filter((s) => conn.seats.includes(s.id)) ?? [];
   const over = conn.room?.status === 'finished' || !!conn.game?.winner;
   const names = held.map((s) => s.name).join(', ');
 
   const open = () => {
-    setConfirming(false);
+    setPage('menu');
     ref.current?.showModal();
   };
   const close = () => ref.current?.close();
@@ -992,9 +995,36 @@ export function GameMenu({ conn }: { conn: GameConnection }) {
         Menu
       </button>
       <dialog ref={ref} className="menu" onClick={(e) => e.target === ref.current && close()}>
-        {!confirming ? (
+        {page === 'rules' && game ? (
+          <div className="stack rules">
+            <h3>Rules of this game</h3>
+            <p className="hint">
+              {game.ruleset.name ?? 'Rules'} on {game.board.name}
+            </p>
+            {gameRules(game, !!conn.room?.disasters).map((s) => (
+              <section key={s.title}>
+                <h4>{s.title}</h4>
+                <ul>
+                  {s.lines.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            <div className="rules-close">
+              <button type="button" onClick={close}>
+                Close
+              </button>
+            </div>
+          </div>
+        ) : page !== 'quit' ? (
           <div className="stack">
             <h3>Game menu</h3>
+            {game && (
+              <button type="button" className="secondary" onClick={() => setPage('rules')}>
+                Rules of this game
+              </button>
+            )}
             <button
               type="button"
               className="secondary"
@@ -1015,7 +1045,7 @@ export function GameMenu({ conn }: { conn: GameConnection }) {
                 : `Your seat stays yours: come back any time with room code ${conn.roomId ?? ''} on this device.`}
             </p>
             {!over && held.length > 0 && (
-              <button type="button" className="danger" onClick={() => setConfirming(true)}>
+              <button type="button" className="danger" onClick={() => setPage('quit')}>
                 Quit game
               </button>
             )}
@@ -1040,7 +1070,7 @@ export function GameMenu({ conn }: { conn: GameConnection }) {
             >
               Quit game
             </button>
-            <button type="button" className="ghost" onClick={() => setConfirming(false)}>
+            <button type="button" className="ghost" onClick={() => setPage('menu')}>
               Cancel
             </button>
           </div>

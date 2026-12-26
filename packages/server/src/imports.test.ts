@@ -34,8 +34,8 @@ describe('map catalog', () => {
     await writeFile(join(dir, 'imported-a.lrmap.json'), JSON.stringify(map('imported-a')));
     const errors: string[] = [];
     const cat = createMapCatalog(dir, (m) => errors.push(m));
-    expect(cat.list()).toContainEqual({ id: 'demo-loop', name: 'Demo Loop', imported: false });
-    expect(cat.list()).toContainEqual({ id: 'imported-a', name: 'Map imported-a', imported: true });
+    expect(cat.list()).toContainEqual({ id: 'demo-loop', name: 'Demo Loop', imported: false, greatCities: expect.objectContaining({ big: false }) });
+    expect(cat.list()).toContainEqual({ id: 'imported-a', name: 'Map imported-a', imported: true, greatCities: { total: 0, joinable: 0, big: false } });
     expect(cat.load('imported-a').layout).toBe('flat');
     expect(cat.load('demo-loop').id).toBe('demo-loop');
     expect(cat.file('imported-a')).toBe('private'); // never handed out

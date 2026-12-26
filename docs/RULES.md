@@ -30,9 +30,10 @@ game makes up pay more there too, unless the map sets its own payouts. Smaller
 maps keep the usual amounts.
 
 **The win.** The host may set the cash it takes to win ($150 to $500) and ask
-for all of the map's great cities, or all but one. Left alone, it is the number
-below, but on a big map (one where the amounts above grow) never more than all
-but one. Only great cities that track can join count.
+for all of the map's great cities, or all but one. Standard is the number
+below, however many more the map has; on a big map (one where the amounts above
+grow) it is never more than all but one. The setup screen shows what each choice
+comes to on the chosen map. Only great cities that track can join count.
 
 **Turn order.** Everyone starts with $50, a Freight and three demand cards.
 The player holding the single biggest payout goes first. The first two rounds
@@ -43,7 +44,7 @@ round in seat order again. A normal turn is **operate, then build**:
 1. **Move and handle cargo.** Run the train up to its speed. At any city on
    the way, load, deliver or drop cargo as often as you like; none of that
    uses up movement. The train may only turn back at a city.
-2. **Build.** Spend up to $20 on track, or on a train upgrade instead.
+2. **Build.** Spend up to $20, on track and a train upgrade together.
 
 Instead of a turn, a player may trade in the whole hand: discard all three
 cards and draw three new ones. That uses up the turn.

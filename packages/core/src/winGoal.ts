@@ -41,16 +41,37 @@ export function joinableGreatCities(board: Board): number {
   return best;
 }
 
+/** What a map's great cities mean for the win: enough to say it before a game starts. */
+export interface GreatCityCount {
+  /** Great cities on the map. */
+  readonly total: number;
+  /** The most that track can join. */
+  readonly joinable: number;
+  /** A big map (mapScale above 1), where `auto` never asks for quite all. */
+  readonly big: boolean;
+}
+
+export function countGreatCities(board: Board): GreatCityCount {
+  return {
+    total: board.mileposts.filter((m) => m.city?.great).length,
+    joinable: joinableGreatCities(board),
+    big: mapScale(board) > 1,
+  };
+}
+
+/** How many great cities a choice asks for, where the rules' own number is `usual`. */
+export function citiesToJoin(goal: CityGoal, usual: number, map: GreatCityCount): number {
+  const butOne = Math.max(1, map.joinable - 1);
+  if (goal === 'all') return map.joinable;
+  if (goal === 'all-but-one') return butOne;
+  return Math.min(usual, map.big ? butOne : map.total);
+}
+
 /** The rules with the win condition chosen for a game on this board. */
 export function withWinGoal(ruleset: Ruleset, board: Board, goal: WinGoal = {}): Ruleset {
-  const all = joinableGreatCities(board);
-  const butOne = Math.max(1, all - 1);
-  const cities = goal.cities ?? 'auto';
-  const usual = ruleset.greatCitiesToWin;
   return {
     ...ruleset,
     wealthGoal: goal.wealth ?? ruleset.wealthGoal,
-    greatCitiesToWin:
-      cities === 'all' ? all : cities === 'all-but-one' ? butOne : mapScale(board) > 1 ? Math.min(usual, butOne) : usual,
+    greatCitiesToWin: citiesToJoin(goal.cities ?? 'auto', ruleset.greatCitiesToWin, countGreatCities(board)),
   };
 }

@@ -10,7 +10,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Board } from '@librerails/core';
+import { countGreatCities } from '@librerails/core';
+import type { Board, GreatCityCount } from '@librerails/core';
 import { BUILTIN_MAPS, IMPORTED_LICENSE, listBuiltinMaps, loadBuiltinBoard, parseLrMap, type LrMapFile } from '@librerails/mapfmt';
 import type { UserMapStore } from './usermaps.js';
 
@@ -28,6 +29,8 @@ export interface MapInfo {
   readonly custom?: boolean;
   /** Who saved a custom map. */
   readonly author?: string;
+  /** Its great cities, so the setup screen can say what it takes to win. */
+  readonly greatCities: GreatCityCount;
 }
 
 export interface MapCatalog {
@@ -38,6 +41,14 @@ export interface MapCatalog {
    * `private` for imported maps, which are never handed out.
    */
   file(id: string): LrMapFile | 'private' | undefined;
+}
+
+/** Counting walks the whole map, so each board is counted once. */
+const counted = new WeakMap<Board, GreatCityCount>();
+function greatCitiesOf(board: Board): GreatCityCount {
+  let n = counted.get(board);
+  if (!n) counted.set(board, (n = countGreatCities(board)));
+  return n;
 }
 
 /**
@@ -71,12 +82,21 @@ export function createMapCatalog(
     }
   }
 
+  const builtin = listBuiltinMaps().map((m) => ({ ...m, imported: false, greatCities: greatCitiesOf(loadBuiltinBoard(m.id)) }));
+
   return {
     list() {
       return [
-        ...listBuiltinMaps().map((m) => ({ ...m, imported: false })),
-        ...[...imported.values()].map((b) => ({ id: b.id, name: b.name, imported: true })),
-        ...(userMaps?.list() ?? []).map((m) => ({ id: m.id, name: m.name, imported: false, custom: true, author: m.author })),
+        ...builtin,
+        ...[...imported.values()].map((b) => ({ id: b.id, name: b.name, imported: true, greatCities: greatCitiesOf(b) })),
+        ...(userMaps?.list() ?? []).map((m) => ({
+          id: m.id,
+          name: m.name,
+          imported: false,
+          custom: true,
+          author: m.author,
+          greatCities: greatCitiesOf(userMaps!.load(m.id)!),
+        })),
       ];
     },
     load(id) {

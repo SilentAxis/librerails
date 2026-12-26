@@ -23,7 +23,7 @@ import { inviteUrl, useGameConnection, type GameConnection } from './net';
 import { previewMove, previewTrack } from './planner';
 import { Qr } from './Qr';
 import { autoStartFrom } from './tvStart';
-import { useWinGoal, WinSettings, winSummary } from './WinSettings';
+import { citiesPhrase, useWinGoal, WinSettings, winSummary } from './WinSettings';
 
 export const TV_PATH = '/tv';
 
@@ -165,7 +165,7 @@ function TvHome({ conn }: { conn: GameConnection }) {
               ))}
             </select>
           </label>
-          <WinSettings goal={goal} />
+          <WinSettings goal={goal} rulesetId={rulesetId} map={maps.find((m) => m.id === chosenMap)?.greatCities} />
           <label className="check">
             <input type="checkbox" checked={disasters} onChange={(e) => setDisasters(e.target.checked)} />
             Disasters
@@ -241,7 +241,7 @@ function TvLobby({ conn }: { conn: GameConnection }) {
           <span className="muted">
             {rulesetById(room.rulesetId).name} · disasters {room.disasters ? 'on' : 'off'}
             <br />
-            To win: {winSummary(room)}
+            To win: {winSummary(room, maps.find((m) => m.id === room.mapId)?.greatCities)}
           </span>
         </p>
         <div className="tv-lobby-actions">
@@ -351,7 +351,7 @@ function TvGame({ conn, game }: { conn: GameConnection; game: GameState }) {
           ))}
         </ul>
         <p className="tv-goal">
-          To win: join {greatCitiesNeeded(game)} great {greatCitiesNeeded(game) === 1 ? 'city' : 'cities'} and hold $
+          To win: join {citiesPhrase(greatCitiesNeeded(game), game.board.mileposts.filter((m) => m.city?.great).length)} and hold $
           {wealthGoal(game)}
         </p>
         {conn.roomId && (

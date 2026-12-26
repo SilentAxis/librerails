@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { tvUrl, type GameConnection } from './net';
 import { BOT_LEVELS, RULESETS, rulesetById } from '@librerails/core';
-import type { BotLevel } from '@librerails/core';
+import type { BotLevel, GreatCityCount } from '@librerails/core';
 import { useWinGoal, WinSettings, winSummary } from './WinSettings';
 
 export const LEVEL_NAME: Record<BotLevel, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
@@ -18,6 +18,7 @@ export interface MapInfo {
   readonly imported?: boolean;
   readonly custom?: boolean;
   readonly author?: string;
+  readonly greatCities?: GreatCityCount;
 }
 
 export function useMaps(): MapInfo[] {
@@ -116,7 +117,7 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
               ))}
             </select>
           </label>
-          <WinSettings goal={goal} />
+          <WinSettings goal={goal} rulesetId={rulesetId} map={maps.find((m) => m.id === chosenMap)?.greatCities} />
           <label className="check">
             <input
               type="checkbox"
@@ -174,6 +175,7 @@ export function Home({ conn, onMakeMap }: { conn: GameConnection; onMakeMap: () 
 
 /** In a room that has not started yet. */
 export function RoomLobby({ conn }: { conn: GameConnection }) {
+  const maps = useMaps();
   const [name] = useSavedName();
   const [joinName, setJoinName] = useState(name);
   const [localName, setLocalName] = useState('');
@@ -215,7 +217,7 @@ export function RoomLobby({ conn }: { conn: GameConnection }) {
             <div className="muted">
               Rules: {rulesetById(room.rulesetId).name}; disasters {room.disasters ? 'on' : 'off'}
             </div>
-            <div className="muted">To win: {winSummary(room)}</div>
+            <div className="muted">To win: {winSummary(room, maps.find((m) => m.id === room.mapId)?.greatCities)}</div>
           </div>
           <button type="button" className="secondary" onClick={() => void share()}>
             {copied ? 'Link copied' : 'Invite'}

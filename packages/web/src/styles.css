@@ -406,6 +406,13 @@ dialog.menu {
 }
 dialog.menu::backdrop { background: rgb(0 0 0 / 0.55); }
 dialog.menu p { margin: 0; }
+dialog.menu:has(.rules) { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
+.rules h4 { margin: 0 0 4px; }
+.rules ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.4; }
+.rules li { margin: 3px 0; }
+/* Always in reach, however long the rules. */
+.rules-close { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+.rules-close button { width: 100%; }
 .winner { flex-direction: column; }
 .winner-name { display: flex; align-items: center; gap: 10px; }
 

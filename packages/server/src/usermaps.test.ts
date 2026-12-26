@@ -68,7 +68,7 @@ describe('UserMapStore', () => {
     const store = UserMapStore.open(tempDir());
     const { id } = await store.create(myMap(), 'Ada', now);
     const catalog = createMapCatalog(null, () => {}, store);
-    expect(catalog.list()).toContainEqual({ id, name: 'My Island', imported: false, custom: true, author: 'Ada' });
+    expect(catalog.list()).toContainEqual({ id, name: 'My Island', imported: false, custom: true, author: 'Ada', greatCities: expect.objectContaining({ big: false }) });
     expect(catalog.load(id).mileposts.length).toBe(demo.mileposts.length);
     expect((catalog.file(id) as LrMapFile).name).toBe('My Island');
     expect((catalog.file('demo-loop') as LrMapFile).id).toBe('demo-loop');
